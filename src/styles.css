@@ -401,6 +401,23 @@ button { cursor: pointer; }
 .remote-name-setting strong { color: #343840; font-size: 12px; }
 .remote-name-setting button, .remote-image-picker { min-height: 27px; padding: 0 9px; display: inline-flex; align-items: center; border: 1px solid #e3e8ea; border-radius: 7px; background: #fff; color: #5e6871; font-size: 9px; cursor: pointer; }
 .remote-image-picker input { display: none; }
+.remote-group-info-button { display: grid; color: #78838b; font-size: 14px; }
+.remote-group-dialog { width: min(600px, 100%); max-height: min(90vh, 760px); }
+.remote-group-settings-content { min-height: 0; display: flex; flex-direction: column; gap: 14px; padding: 17px 24px 22px; overflow-y: auto; }
+.remote-group-edit-form { display: flex; flex-direction: column; gap: 10px; }
+.remote-group-avatar-editor { display: flex; align-items: center; gap: 12px; }
+.remote-group-avatar-editor > .avatar { width: 62px; height: 62px; font-size: 24px; }
+.remote-group-avatar-editor > div:last-child { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; }
+.remote-group-avatar-editor button { min-height: 28px; padding: 0 9px; border: 1px solid #e3e8ea; border-radius: 7px; background: #fff; color: #5e6871; font-size: 9px; }
+.remote-group-avatar-editor button:hover { background: #f1f5f4; }
+.remote-group-avatar-editor small { flex: 0 0 100%; color: #9299a1; font-size: 8px; }
+.remote-group-edit-form .add-sticker-button, .remote-group-add-form .add-sticker-button { width: 100%; }
+.remote-group-members, .remote-group-add-form { display: flex; flex-direction: column; gap: 6px; }
+.remote-group-members h3, .remote-group-add-form h3 { margin: 0 0 4px; color: #555d65; font-size: 11px; }
+.remote-group-members .friend-row { padding: 5px 2px; }
+.remote-group-add-form > p { margin: 0; color: #9299a1; font-size: 9px; }
+.remote-leave-group { min-height: 36px; border: 1px solid #f0dada; border-radius: 8px; background: #fff; color: #bd6464; font-size: 10px; }
+.remote-leave-group:hover { background: #fff4f4; }
 .remote-invite-methods { display: grid; grid-template-columns: minmax(0, 1fr) 120px; align-items: center; gap: 12px; margin: 14px 0; padding: 13px; border: 1px solid #e6eeea; border-radius: 12px; background: #f8fbf9; }
 .remote-invite-methods h3 { margin: 0 0 5px; color: #454b53; font-size: 12px; }
 .remote-invite-methods p { margin: 0 0 8px; color: #858d95; font-size: 9px; line-height: 1.5; }

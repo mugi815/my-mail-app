@@ -86,6 +86,9 @@ export default function RemoteApp({ client }) {
   const [displayNameDraft, setDisplayNameDraft] = useState("");
   const [groupName, setGroupName] = useState("");
   const [groupMemberIds, setGroupMemberIds] = useState([]);
+  const [groupAvatarFile, setGroupAvatarFile] = useState(null);
+  const [groupAvatarPreview, setGroupAvatarPreview] = useState("");
+  const [groupAvatarRemoved, setGroupAvatarRemoved] = useState(false);
   const [dialog, setDialog] = useState("");
   const [preferences, setPreferences] = useState(loadRemotePreferences);
   const [replyingTo, setReplyingTo] = useState(null);
@@ -103,6 +106,7 @@ export default function RemoteApp({ client }) {
   const fileInputRef = useRef(null);
   const avatarInputRef = useRef(null);
   const stickerImageInputRef = useRef(null);
+  const groupAvatarInputRef = useRef(null);
   const composerRef = useRef(null);
   const allStickers = useMemo(() => [...DEFAULT_STICKERS, ...preferences.customStickers], [preferences.customStickers]);
 
@@ -174,7 +178,7 @@ export default function RemoteApp({ client }) {
     if (!user) return;
     const { data: memberships, error: membershipsError } = await client
       .from("conversation_members")
-      .select("conversation_id, conversations(id, name, kind, created_at)")
+      .select("conversation_id, conversations(id, name, kind, created_at, avatar_path, created_by)")
       .eq("user_id", user.id);
     if (membershipsError) throw membershipsError;
     const conversationIds = memberships.map((row) => row.conversation_id);
@@ -230,8 +234,15 @@ export default function RemoteApp({ client }) {
         reactions: reactionsByMessage.get(message.id) ?? [],
       };
     }));
-    const enrichedChats = memberships.map((row) => {
+    const enrichedMemberships = await Promise.all(memberships.map(async (row) => {
       const details = row.conversations;
+      if (!details?.avatar_path) return { ...row, conversation: { ...details, avatar_url: "" } };
+      const { data, error: signedError } = await client.storage.from("chat-files").createSignedUrl(details.avatar_path, 3600);
+      if (signedError) throw signedError;
+      return { ...row, conversation: { ...details, avatar_url: data.signedUrl } };
+    }));
+    const enrichedChats = enrichedMemberships.map((row) => {
+      const details = row.conversation;
       const members = memberProfiles
         .filter((member) => member.conversation_id === row.conversation_id)
         .map((member) => member.profile);
@@ -287,6 +298,7 @@ export default function RemoteApp({ client }) {
     const channel = client.channel(`chat-user-${user.id}`)
       .on("postgres_changes", { event: "*", schema: "public", table: "messages" }, refresh)
       .on("postgres_changes", { event: "*", schema: "public", table: "message_reactions" }, refresh)
+      .on("postgres_changes", { event: "*", schema: "public", table: "conversations" }, refresh)
       .on("postgres_changes", { event: "*", schema: "public", table: "conversation_members" }, refresh)
       .on("postgres_changes", { event: "*", schema: "public", table: "friend_requests" }, refresh)
       .subscribe((status) => {
@@ -437,6 +449,127 @@ export default function RemoteApp({ client }) {
     const existing = chats.find((chat) => chat.kind === "dm" && chat.members.some((member) => member.id === friend.id));
     if (existing) { setSelectedId(existing.id); setDialog(""); return; }
     await createConversation("dm", [friend.id], friend.display_name);
+  };
+
+  const openGroupSettings = (chat) => {
+    setGroupName(chat.name);
+    setGroupMemberIds([]);
+    setGroupAvatarFile(null);
+    setGroupAvatarPreview("");
+    setGroupAvatarRemoved(false);
+    setDialog("group-settings");
+  };
+
+  const chooseGroupAvatar = (event) => {
+    const file = event.currentTarget.files?.[0];
+    event.currentTarget.value = "";
+    if (!file) return;
+    if (!file.type.startsWith("image/") || file.size > 2 * 1024 * 1024) {
+      setError("グループ画像は2 MB以下の画像を選択してください。");
+      return;
+    }
+    const reader = new FileReader();
+    reader.onload = () => {
+      if (typeof reader.result === "string") {
+        setGroupAvatarFile(file);
+        setGroupAvatarPreview(reader.result);
+        setGroupAvatarRemoved(false);
+      }
+    };
+    reader.onerror = () => setError("グループ画像を読み込めませんでした。");
+    reader.readAsDataURL(file);
+  };
+
+  const saveGroupDetails = async (event) => {
+    event.preventDefault();
+    if (!selectedChat || selectedChat.kind !== "group" || !groupName.trim() || busy) return;
+    setBusy(true);
+    setError("");
+    let uploadedPath = null;
+    let detailsSaved = false;
+    try {
+      let avatarPath = selectedChat.avatar_path ?? null;
+      if (groupAvatarFile) {
+        const extension = groupAvatarFile.name.split(".").pop()?.replace(/[^\w]/g, "") || "img";
+        uploadedPath = `${selectedChat.id}/${user.id}/group-avatar-${Date.now()}.${extension}`;
+        const { error: uploadError } = await client.storage.from("chat-files").upload(uploadedPath, groupAvatarFile, { upsert: false });
+        if (uploadError) throw uploadError;
+        avatarPath = uploadedPath;
+      } else if (groupAvatarRemoved) {
+        avatarPath = null;
+      }
+      const { error: updateError } = await client.rpc("update_group_details", {
+        p_conversation_id: selectedChat.id,
+        p_name: groupName.trim(),
+        p_avatar_path: avatarPath,
+      });
+      if (updateError) throw updateError;
+      detailsSaved = true;
+      await reloadData();
+      setDialog("");
+      setGroupAvatarFile(null);
+      setGroupAvatarPreview("");
+      setGroupAvatarRemoved(false);
+    } catch (cause) {
+      let cleanupFailure = "";
+      if (uploadedPath && !detailsSaved) {
+        try {
+          const { error: cleanupError } = await client.storage.from("chat-files").remove([uploadedPath]);
+          if (cleanupError) cleanupFailure = ` 添付した画像の後片付けにも失敗しました: ${cleanupError.message}`;
+        } catch (cleanupError) {
+          cleanupFailure = ` 添付した画像の後片付けにも失敗しました: ${cleanupError.message}`;
+        }
+      }
+      setError(`${cause.message || "グループ設定を保存できませんでした。"}${cleanupFailure}`);
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const addGroupMembers = async (event) => {
+    event.preventDefault();
+    if (!selectedChat || groupMemberIds.length === 0 || busy) return;
+    setBusy(true);
+    setError("");
+    const { error: addError } = await client.rpc("add_group_members", {
+      p_conversation_id: selectedChat.id,
+      p_member_ids: groupMemberIds,
+    });
+    if (addError) {
+      setBusy(false);
+      setError(addError.message);
+      return;
+    }
+    try {
+      setGroupMemberIds([]);
+      await reloadData();
+    } catch (cause) {
+      setError(`メンバーを追加しましたが、一覧を更新できませんでした: ${cause.message}`);
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const leaveGroup = async () => {
+    if (!selectedChat || selectedChat.kind !== "group" || busy) return;
+    if (!window.confirm(`「${selectedChat.name}」から退出しますか？`)) return;
+    setBusy(true);
+    setError("");
+    const { error: leaveError } = await client.rpc("leave_group", { p_conversation_id: selectedChat.id });
+    if (leaveError) {
+      setBusy(false);
+      setError(leaveError.message);
+      return;
+    }
+    setDialog("");
+    setSelectedId(null);
+    try {
+      await reloadData();
+    } catch (cause) {
+      setError(`グループを退出しましたが、一覧を更新できませんでした: ${cause.message}`);
+    } finally {
+      setBusy(false);
+    }
   };
 
   const submitMessage = async (event) => {
@@ -643,7 +776,9 @@ export default function RemoteApp({ client }) {
             return (
               <button className={`conversation ${selectedId === chat.id ? "active" : ""}`} key={chat.id} onClick={() => setSelectedId(chat.id)}>
                 <div className="avatar" style={{ background: chat.kind === "group" ? "#72a1cc" : "#71b797" }}>
-                  {chat.kind === "group" ? "👥" : other?.avatar_url ? <img src={other.avatar_url} alt="" /> : other?.display_name.slice(0, 1) || "?"}
+                  {chat.kind === "group"
+                    ? chat.avatar_url ? <img src={chat.avatar_url} alt="" /> : "👥"
+                    : other?.avatar_url ? <img src={other.avatar_url} alt="" /> : other?.display_name.slice(0, 1) || "?"}
                 </div>
                 <div className="conversation-text">
                   <div className="conversation-top"><strong>{chat.name}{chat.kind === "group" && <span className="group-badge">GROUP</span>}</strong><time>{lastMessage ? new Date(lastMessage.created_at).toLocaleTimeString("ja-JP", { hour: "2-digit", minute: "2-digit" }) : ""}</time></div>
@@ -663,7 +798,7 @@ export default function RemoteApp({ client }) {
             <header className="chat-header">
               <button className="round-button mobile-back" onClick={() => setSelectedId(null)} aria-label="トーク一覧に戻る">‹</button>
               <div className="avatar header-avatar" style={{ background: selectedChat.kind === "group" ? "#72a1cc" : "#71b797" }}>
-                {selectedChat.kind === "group" ? "👥" : (() => {
+                {selectedChat.kind === "group" ? selectedChat.avatar_url ? <img src={selectedChat.avatar_url} alt="" /> : "👥" : (() => {
                   const other = selectedChat.members.find((member) => member.id !== user.id);
                   return other?.avatar_url ? <img src={other.avatar_url} alt="" /> : other?.display_name.slice(0, 1) || "?";
                 })()}
@@ -677,6 +812,7 @@ export default function RemoteApp({ client }) {
                 setLinkify(next);
                 setPreferences((current) => ({ ...current, linkifyUrls: next }));
               }} aria-pressed={linkify} title={`URLリンク ${linkify ? "ON" : "OFF"}`}>↗</button>
+              {selectedChat.kind === "group" && <button className="round-button remote-group-info-button" onClick={() => openGroupSettings(selectedChat)} aria-label="グループ情報とメンバー" title="グループ情報とメンバー">•••</button>}
             </header>
             <div className="message-area">
               <div className="date-divider"><span>メッセージ</span></div>
@@ -872,6 +1008,64 @@ export default function RemoteApp({ client }) {
               </fieldset>
               <footer className="group-create-footer"><span>あなたを含む{groupMemberIds.length + 1}人</span><button className="add-sticker-button" type="submit" disabled={busy || groupMemberIds.length < 2}>作成</button></footer>
             </form>
+          </section>
+        </div>
+      )}
+      {dialog === "group-settings" && selectedChat?.kind === "group" && (
+        <div className="settings-backdrop" onMouseDown={(event) => event.target === event.currentTarget && setDialog("")}>
+          <section className="settings-dialog remote-group-dialog" role="dialog" aria-modal="true" aria-labelledby="group-settings-title">
+            <header className="settings-header">
+              <div><span>GROUP CHAT</span><h2 id="group-settings-title">グループ情報</h2></div>
+              <button className="round-button" onClick={() => setDialog("")} aria-label="閉じる">×</button>
+            </header>
+            <div className="remote-group-settings-content">
+              <form className="remote-group-edit-form" onSubmit={saveGroupDetails}>
+                <div className="remote-group-avatar-editor">
+                  <div className="avatar">{groupAvatarPreview
+                    ? <img src={groupAvatarPreview} alt="変更後のグループ画像" />
+                    : selectedChat.avatar_url ? <img src={selectedChat.avatar_url} alt="グループ画像" /> : "👥"}</div>
+                  {selectedChat.created_by === user.id ? (
+                    <div>
+                      <input ref={groupAvatarInputRef} className="visually-hidden" type="file" accept="image/*" onChange={chooseGroupAvatar} />
+                      <button type="button" onClick={() => groupAvatarInputRef.current?.click()}>画像を変更</button>
+                      {(selectedChat.avatar_url || groupAvatarPreview) && <button type="button" onClick={() => {
+                        setGroupAvatarFile(null);
+                        setGroupAvatarPreview("");
+                        setGroupAvatarRemoved(true);
+                        if (groupAvatarInputRef.current) groupAvatarInputRef.current.value = "";
+                      }}>画像を削除</button>}
+                      <small>2 MB以下の画像</small>
+                    </div>
+                  ) : <small>グループ画像</small>}
+                </div>
+                <label className="settings-field"><span>グループ名</span><input value={groupName} maxLength={60} onChange={(event) => setGroupName(event.target.value)} disabled={selectedChat.created_by !== user.id} required /></label>
+                {selectedChat.created_by === user.id && <button className="add-sticker-button" type="submit" disabled={busy || !groupName.trim()}>グループ情報を保存</button>}
+              </form>
+
+              <section className="remote-group-members">
+                <h3>メンバー · {selectedChat.members.length}人</h3>
+                {selectedChat.members.map((member) => <div className="friend-row" key={member.id}>
+                  <div className="avatar">{member.avatar_url ? <img src={member.avatar_url} alt="" /> : member.display_name.slice(0, 1)}</div>
+                  <div className="friend-row-info"><strong>{member.display_name}{member.id === selectedChat.created_by ? " · オーナー" : ""}</strong><small>{member.handle}</small></div>
+                </div>)}
+              </section>
+
+              {selectedChat.created_by === user.id && (
+                <form className="remote-group-add-form" onSubmit={addGroupMembers}>
+                  <h3>友だちを追加</h3>
+                  {acceptedFriends.filter((friend) => !selectedChat.members.some((member) => member.id === friend.id)).map((friend) => (
+                    <label className="group-member-option" key={friend.id}>
+                      <input type="checkbox" checked={groupMemberIds.includes(friend.id)} onChange={(event) => setGroupMemberIds((ids) => event.target.checked ? [...ids, friend.id] : ids.filter((id) => id !== friend.id))} />
+                      <span className="avatar">{friend.avatar_url ? <img src={friend.avatar_url} alt="" /> : friend.display_name.slice(0, 1)}</span>
+                      {friend.display_name}
+                    </label>
+                  ))}
+                  {acceptedFriends.every((friend) => selectedChat.members.some((member) => member.id === friend.id)) && <p>追加できる友だちはいません。先に友だち登録してください。</p>}
+                  <button className="add-sticker-button" type="submit" disabled={busy || groupMemberIds.length === 0}>選択した友だちを追加</button>
+                </form>
+              )}
+              <button type="button" className="remote-leave-group" onClick={leaveGroup} disabled={busy}>グループを退出</button>
+            </div>
           </section>
         </div>
       )}
