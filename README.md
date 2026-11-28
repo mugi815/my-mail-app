@@ -34,6 +34,8 @@ Without Supabase configuration, the app opens in local demo mode. Demo data is s
 
 With both environment variables set, the app selects the shared Supabase interface. People can find one another by chat ID and must accept friend requests before starting a conversation. Row-level security in the schema restricts conversations and messages to their members.
 
+If setup has already been run and the app reports `permission denied for table profiles`, run the `grant usage on schema public ...` and `grant ... on public...` statements from the grants section of [`supabase/schema.sql`](./supabase/schema.sql) in the Supabase SQL Editor. These grants allow the authenticated app role to reach the tables; row-level security continues to restrict which rows each user can access.
+
 ### Account and access notes
 
 - Anonymous accounts are tied to the current browser's stored site data. Clearing browser data or switching browsers loses access to that account; there is no account recovery flow.

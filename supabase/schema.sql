@@ -198,6 +198,12 @@ create policy "Senders can delete their own messages"
   on public.messages for delete to authenticated
   using (sender_id = auth.uid() and public.is_conversation_member(conversation_id));
 
+grant usage on schema public to authenticated;
+grant select, insert, update on public.profiles to authenticated;
+grant select, insert on public.friend_requests to authenticated;
+grant select on public.conversations, public.conversation_members to authenticated;
+grant select, insert, update, delete on public.messages to authenticated;
+
 grant execute on function public.create_conversation(text, text, uuid[]) to authenticated;
 grant execute on function public.respond_to_friend_request(uuid, boolean) to authenticated;
 grant execute on function public.is_conversation_member(uuid, uuid) to authenticated;
