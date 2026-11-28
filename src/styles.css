@@ -415,6 +415,70 @@ button { cursor: pointer; }
 .remote-modal button { height: 34px; padding: 0 12px; border: 0; border-radius: 7px; background: #edf2ef; color: #50575f; font-size: 10px; }
 .remote-modal button[type="submit"] { background: #4aba91; color: #fff; }
 .remote-state { height: 100vh; }
+.remote-reply-quote { display: flex; flex-direction: column; gap: 3px; margin-bottom: 7px; padding: 6px 8px; border-left: 3px solid #65bb94; border-radius: 4px; background: #f1f7f4; }
+.remote-reply-quote strong { color: #4b9674; font-size: 9px; }
+.remote-reply-quote span { overflow: hidden; color: #737b83; font-size: 9px; text-overflow: ellipsis; white-space: nowrap; }
+.remote-sticker { display: flex; flex-direction: column; align-items: center; gap: 4px; padding: 2px 6px; }
+.remote-sticker > span { font-size: 58px; line-height: 1.15; }
+.remote-sticker > img { width: min(150px, 42vw); max-height: 160px; object-fit: contain; }
+.remote-sticker > small { color: #747d85; font-size: 9px; }
+.remote-message-actions { display: flex; flex-wrap: wrap; justify-content: flex-end; gap: 4px; margin-top: 6px; }
+.remote-message-actions button { padding: 3px 6px; border: 0; border-radius: 5px; background: transparent; color: #818992; font-size: 8px; }
+.remote-message-actions button:hover { background: #ffffffa6; color: #4a7b65; }
+.remote-message-actions .remote-unsend { margin: 0; color: #ae6666; }
+.remote-reaction-picker { display: flex; justify-content: flex-end; gap: 3px; margin-top: 5px; padding: 4px; border: 1px solid #e8edef; border-radius: 9px; background: #fff; }
+.remote-reaction-picker button { width: 30px; height: 30px; border: 0; border-radius: 7px; background: transparent; font-size: 17px; }
+.remote-reaction-picker button:hover { background: #f1f5f3; }
+.remote-reaction-list { display: flex; flex-wrap: wrap; justify-content: flex-end; gap: 4px; margin-top: 5px; }
+.remote-reaction-list button { display: inline-flex; align-items: center; gap: 4px; padding: 3px 7px; border: 1px solid #e4e9ec; border-radius: 14px; background: #fff; color: #555b64; font-size: 10px; }
+.remote-reaction-list button.reacted { border-color: #83d2b1; background: #e9f8f2; }
+.remote-reaction-list button span { color: #8b919a; font-size: 9px; }
+.remote-reply-preview { flex: 0 0 100%; display: flex; align-items: center; justify-content: space-between; gap: 10px; padding: 7px 9px; border-left: 3px solid #59b78d; border-radius: 6px; background: #f2f8f5; }
+.remote-reply-preview > div { min-width: 0; display: flex; flex-direction: column; gap: 3px; }
+.remote-reply-preview strong { color: #439b75; font-size: 9px; }
+.remote-reply-preview span { overflow: hidden; color: #777e87; font-size: 10px; text-overflow: ellipsis; white-space: nowrap; }
+.remote-reply-preview > button { width: 26px; height: 26px; padding: 0; background: transparent; color: #828894; font-size: 17px; }
+.remote-composer { position: relative; }
+.remote-sticker-toggle { height: 36px !important; padding: 0 9px !important; background: #e9f8f2 !important; color: #438d70 !important; }
+.remote-sticker-picker { position: absolute; z-index: 8; bottom: calc(100% + 10px); left: 12px; width: min(360px, calc(100% - 24px)); max-height: min(410px, calc(100dvh - 180px)); display: flex; flex-direction: column; gap: 8px; padding: 10px; overflow: hidden; border: 1px solid #e7ecee; border-radius: 13px; background: #fff; box-shadow: 0 12px 34px #30384724; }
+.remote-sticker-categories { display: flex; gap: 4px; overflow-x: auto; }
+.remote-sticker-categories button { flex: 0 0 auto; padding: 5px 8px; border: 0; border-radius: 12px; background: #f1f4f4; color: #737c84; font-size: 9px; }
+.remote-sticker-categories button.active { background: #4aba91; color: white; }
+.remote-sticker-grid { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 5px; overflow-y: auto; }
+.remote-sticker-grid button { min-width: 0; min-height: 68px; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 3px; padding: 4px; border: 1px solid #eef0f1; border-radius: 8px; background: #fafbfb; }
+.remote-sticker-grid button:hover { background: #f0faf5; }
+.remote-sticker-grid button > span { font-size: 27px; }
+.remote-sticker-grid button > img { width: 34px; height: 34px; object-fit: contain; }
+.remote-sticker-grid button > small { max-width: 100%; overflow: hidden; color: #747c84; font-size: 8px; text-overflow: ellipsis; white-space: nowrap; }
+.remote-settings-modal { width: min(540px, 100%); max-height: min(90vh, 760px); overflow-y: auto; }
+.remote-settings-modal h3 { margin: 6px 0 0; color: #454b53; font-size: 12px; }
+.remote-settings-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 9px; }
+.remote-settings-grid label { display: flex; flex-direction: column; gap: 5px; color: #747b84; font-size: 10px; }
+.remote-settings-grid select, .remote-sticker-form input, .remote-sticker-form select { min-width: 0; height: 34px; padding: 0 8px; border: 1px solid #e2e7e9; border-radius: 7px; background: #fff; color: #454b53; font-size: 10px; }
+.remote-sticker-form { display: grid; grid-template-columns: 1fr 1.3fr; gap: 7px; }
+.remote-sticker-image-control { grid-column: 1 / -1; display: flex; align-items: center; flex-wrap: wrap; gap: 7px; }
+.remote-sticker-image-control > img { width: 40px; height: 40px; object-fit: contain; }
+.remote-sticker-image-control > input { height: auto; padding: 3px; }
+.remote-sticker-image-control > small { color: #89919a; font-size: 8px; }
+.remote-sticker-form > button { min-height: 32px; border: 0; border-radius: 7px; background: #e9f8f2; color: #438d70; font-size: 10px; }
+.remote-sticker-form > button:disabled { opacity: .5; }
+.remote-custom-stickers { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 5px; max-height: 120px; overflow-y: auto; }
+.remote-custom-stickers > div { min-width: 0; display: flex; align-items: center; gap: 5px; padding: 5px; border: 1px solid #edf0f2; border-radius: 7px; }
+.remote-custom-stickers img { width: 26px; height: 26px; object-fit: contain; }
+.remote-custom-stickers span { font-size: 20px; }
+.remote-custom-stickers strong { flex: 1; overflow: hidden; font-size: 9px; text-overflow: ellipsis; white-space: nowrap; }
+.remote-custom-stickers button { min-height: 24px; padding: 0 5px; color: #af6565; font-size: 8px; }
+.remote-app[data-theme="lavender"] .remote-conversation.active,
+.remote-app[data-theme="lavender"] .remote-sticker-toggle,
+.remote-app[data-theme="lavender"] .remote-composer button[type="submit"] { background: #eee8fb; color: #806bb9; }
+.remote-app[data-theme="lavender"] .remote-composer button[type="submit"] { background: #8d78c8; color: #fff; }
+.remote-app[data-theme="blue"] .remote-conversation.active,
+.remote-app[data-theme="blue"] .remote-sticker-toggle { background: #eaf3fc; color: #4d83bd; }
+.remote-app[data-theme="blue"] .remote-composer button[type="submit"] { background: #578bcc; }
+.remote-app[data-wallpaper="sky"] .remote-chat { background: #f2f7fc; }
+.remote-app[data-wallpaper="peach"] .remote-chat { background: #fff7f1; }
+.remote-app[data-font-size="small"] .remote-message p { font-size: 10px; }
+.remote-app[data-font-size="large"] .remote-message p { font-size: 14px; }
 
 @media (prefers-reduced-motion: no-preference) {
   .conversation, .round-button, .send-button { transition: background-color .15s ease, transform .15s ease; }

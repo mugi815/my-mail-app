@@ -49,6 +49,16 @@ create table if not exists public.messages (
   check (withdrawn or length(body) > 0 or jsonb_array_length(attachments) > 0)
 );
 
+create table if not exists public.message_reactions (
+  message_id uuid not null references public.messages(id) on delete cascade,
+  user_id uuid not null references public.profiles(id) on delete cascade,
+  emoji text not null check (length(emoji) <= 16),
+  created_at timestamptz not null default now(),
+  primary key (message_id, user_id, emoji)
+);
+
+alter table public.messages add column if not exists sticker jsonb;
+
 create index if not exists friend_requests_addressee_status_idx
   on public.friend_requests(addressee_id, status);
 create index if not exists conversation_members_user_idx
@@ -155,6 +165,7 @@ alter table public.friend_requests enable row level security;
 alter table public.conversations enable row level security;
 alter table public.conversation_members enable row level security;
 alter table public.messages enable row level security;
+alter table public.message_reactions enable row level security;
 
 create policy "Profiles are visible to signed-in users"
   on public.profiles for select to authenticated using (true);
@@ -198,11 +209,40 @@ create policy "Senders can delete their own messages"
   on public.messages for delete to authenticated
   using (sender_id = auth.uid() and public.is_conversation_member(conversation_id));
 
+create policy "Members can read message reactions"
+  on public.message_reactions for select to authenticated
+  using (exists (
+    select 1 from public.messages m
+    where m.id = message_reactions.message_id
+      and public.is_conversation_member(m.conversation_id)
+  ));
+create policy "Members can react as themselves"
+  on public.message_reactions for insert to authenticated
+  with check (
+    user_id = auth.uid()
+    and exists (
+      select 1 from public.messages m
+      where m.id = message_reactions.message_id
+        and public.is_conversation_member(m.conversation_id)
+    )
+  );
+create policy "Users can remove their own reactions"
+  on public.message_reactions for delete to authenticated
+  using (
+    user_id = auth.uid()
+    and exists (
+      select 1 from public.messages m
+      where m.id = message_reactions.message_id
+        and public.is_conversation_member(m.conversation_id)
+    )
+  );
+
 grant usage on schema public to authenticated;
 grant select, insert, update on public.profiles to authenticated;
 grant select, insert on public.friend_requests to authenticated;
 grant select on public.conversations, public.conversation_members to authenticated;
 grant select, insert, update, delete on public.messages to authenticated;
+grant select, insert, delete on public.message_reactions to authenticated;
 
 grant execute on function public.create_conversation(text, text, uuid[]) to authenticated;
 grant execute on function public.respond_to_friend_request(uuid, boolean) to authenticated;
@@ -263,6 +303,7 @@ begin
   alter publication supabase_realtime add table public.friend_requests;
   alter publication supabase_realtime add table public.conversation_members;
   alter publication supabase_realtime add table public.messages;
+  alter publication supabase_realtime add table public.message_reactions;
 exception
   when duplicate_object then null;
 end;

@@ -24,6 +24,50 @@ const messageText = (body, enabled) => {
 };
 
 const fileSize = (size) => size < 1048576 ? `${Math.max(1, Math.round(size / 1024))} KB` : `${(size / 1048576).toFixed(1)} MB`;
+const QUICK_REACTIONS = ["❤️", "👍", "😂", "😮", "😢", "🙏"];
+const STICKER_CATEGORIES = ["あいさつ", "リアクション", "気持ち", "日常", "季節"];
+const DEFAULT_STICKERS = [
+  { emoji: "👋", label: "こんにちは", category: "あいさつ" },
+  { emoji: "🌅", label: "おはよう", category: "あいさつ" },
+  { emoji: "🙏", label: "ありがとう", category: "あいさつ" },
+  { emoji: "🙇", label: "よろしく", category: "あいさつ" },
+  { emoji: "☕", label: "おつかれさま", category: "あいさつ" },
+  { emoji: "🌙", label: "おやすみ", category: "あいさつ" },
+  { emoji: "🎉", label: "やったー！", category: "リアクション" },
+  { emoji: "👏", label: "拍手！", category: "リアクション" },
+  { emoji: "👍", label: "いいね", category: "リアクション" },
+  { emoji: "👌", label: "OK！", category: "リアクション" },
+  { emoji: "🤔", label: "考え中", category: "リアクション" },
+  { emoji: "🥰", label: "うれしい", category: "気持ち" },
+  { emoji: "💖", label: "大好き", category: "気持ち" },
+  { emoji: "🥺", label: "ごめんね", category: "気持ち" },
+  { emoji: "😭", label: "かなしい", category: "気持ち" },
+  { emoji: "🍙", label: "ごはん！", category: "日常" },
+  { emoji: "💪", label: "がんばる", category: "日常" },
+  { emoji: "😴", label: "ねむい…", category: "日常" },
+  { emoji: "🌸", label: "さくら", category: "季節" },
+  { emoji: "🎂", label: "おめでとう", category: "季節" },
+];
+
+const loadRemotePreferences = () => {
+  try {
+    const saved = JSON.parse(window.localStorage.getItem("my-chat-remote-preferences") || "{}");
+    return {
+      theme: ["mint", "lavender", "blue"].includes(saved.theme) ? saved.theme : "mint",
+      wallpaper: ["mist", "sky", "peach"].includes(saved.wallpaper) ? saved.wallpaper : "mist",
+      fontSize: ["small", "normal", "large"].includes(saved.fontSize) ? saved.fontSize : "normal",
+      linkifyUrls: typeof saved.linkifyUrls === "boolean" ? saved.linkifyUrls : true,
+      customStickers: Array.isArray(saved.customStickers) ? saved.customStickers.filter((sticker) => sticker
+        && typeof sticker.id === "string"
+        && typeof sticker.label === "string"
+        && STICKER_CATEGORIES.includes(sticker.category)
+        && ((typeof sticker.emoji === "string" && sticker.emoji.length > 0)
+          || (typeof sticker.image === "string" && sticker.image.startsWith("data:image/")))) : [],
+    };
+  } catch {
+    return { theme: "mint", wallpaper: "mist", fontSize: "normal", linkifyUrls: true, customStickers: [] };
+  }
+};
 
 export default function RemoteApp({ client }) {
   const [user, setUser] = useState(null);
@@ -40,15 +84,39 @@ export default function RemoteApp({ client }) {
   const [groupName, setGroupName] = useState("");
   const [groupMemberIds, setGroupMemberIds] = useState([]);
   const [dialog, setDialog] = useState("");
+  const [preferences, setPreferences] = useState(loadRemotePreferences);
+  const [replyingTo, setReplyingTo] = useState(null);
+  const [reactionPickerId, setReactionPickerId] = useState(null);
+  const [stickerPickerOpen, setStickerPickerOpen] = useState(false);
+  const [stickerCategory, setStickerCategory] = useState("すべて");
+  const [stickerDraft, setStickerDraft] = useState({ emoji: "", label: "", category: STICKER_CATEGORIES[0], image: "" });
   const [loading, setLoading] = useState(true);
   const [busy, setBusy] = useState(false);
-  const [linkify, setLinkify] = useState(true);
+  const [linkify, setLinkify] = useState(preferences.linkifyUrls);
   const [error, setError] = useState("");
   const fileInputRef = useRef(null);
   const avatarInputRef = useRef(null);
+  const stickerImageInputRef = useRef(null);
+  const composerRef = useRef(null);
+  const allStickers = useMemo(() => [...DEFAULT_STICKERS, ...preferences.customStickers], [preferences.customStickers]);
 
   const selectedChat = chats.find((chat) => chat.id === selectedId);
   const acceptedFriends = useMemo(() => friends, [friends]);
+
+  useEffect(() => {
+    try {
+      window.localStorage.setItem("my-chat-remote-preferences", JSON.stringify(preferences));
+    } catch (cause) {
+      setError(`設定をこの端末に保存できませんでした: ${cause.message}`);
+    }
+  }, [preferences]);
+
+  useEffect(() => {
+    setReplyingTo(null);
+    setReactionPickerId(null);
+    setStickerPickerOpen(false);
+    setFiles([]);
+  }, [selectedId]);
 
   useEffect(() => {
     let active = true;
@@ -98,6 +166,7 @@ export default function RemoteApp({ client }) {
 
     let memberRows = [];
     let messageRows = [];
+    let reactionRows = [];
     if (conversationIds.length) {
       const [membersResult, messagesResult] = await Promise.all([
         client.from("conversation_members").select("conversation_id, user_id, profiles(id, handle, display_name, avatar_path)").in("conversation_id", conversationIds),
@@ -107,7 +176,28 @@ export default function RemoteApp({ client }) {
       if (messagesResult.error) throw messagesResult.error;
       memberRows = membersResult.data;
       messageRows = messagesResult.data;
+      if (messageRows.length) {
+        const { data, error: reactionError } = await client
+          .from("message_reactions")
+          .select("message_id, user_id, emoji")
+          .in("message_id", messageRows.map((message) => message.id));
+        if (reactionError) throw reactionError;
+        reactionRows = data;
+      }
     }
+    const rawMessagesById = new Map(messageRows.map((message) => [message.id, message]));
+    const reactionsByMessage = new Map();
+    reactionRows.forEach((reaction) => {
+      const reactions = reactionsByMessage.get(reaction.message_id) ?? [];
+      const existing = reactions.find((item) => item.emoji === reaction.emoji);
+      if (existing) {
+        existing.count += 1;
+        existing.mine ||= reaction.user_id === user.id;
+      } else {
+        reactions.push({ emoji: reaction.emoji, count: 1, mine: reaction.user_id === user.id });
+      }
+      reactionsByMessage.set(reaction.message_id, reactions);
+    });
     const memberProfiles = await Promise.all(memberRows.map(async (row) => ({
       ...row,
       profile: await publicProfile(client, row.profiles),
@@ -118,7 +208,12 @@ export default function RemoteApp({ client }) {
         if (signedError) throw signedError;
         return { ...attachment, url: data.signedUrl };
       }));
-      return { ...message, attachments };
+      return {
+        ...message,
+        attachments,
+        replyMessage: message.reply_to ? rawMessagesById.get(message.reply_to) ?? null : null,
+        reactions: reactionsByMessage.get(message.id) ?? [],
+      };
     }));
     const enrichedChats = memberships.map((row) => {
       const details = row.conversations;
@@ -176,6 +271,7 @@ export default function RemoteApp({ client }) {
     refresh();
     const channel = client.channel(`chat-user-${user.id}`)
       .on("postgres_changes", { event: "*", schema: "public", table: "messages" }, refresh)
+      .on("postgres_changes", { event: "*", schema: "public", table: "message_reactions" }, refresh)
       .on("postgres_changes", { event: "*", schema: "public", table: "conversation_members" }, refresh)
       .on("postgres_changes", { event: "*", schema: "public", table: "friend_requests" }, refresh)
       .subscribe((status) => {
@@ -270,11 +366,13 @@ export default function RemoteApp({ client }) {
         body: draft.trim(),
         linkify_urls: linkify,
         attachments,
+        reply_to: replyingTo?.id ?? null,
       });
       if (messageError) throw messageError;
       messageSaved = true;
       setDraft("");
       setFiles([]);
+      setReplyingTo(null);
       if (fileInputRef.current) fileInputRef.current.value = "";
       await reloadData();
     } catch (cause) {
@@ -291,6 +389,93 @@ export default function RemoteApp({ client }) {
     } finally {
       setBusy(false);
     }
+  };
+
+  const sendSticker = async (sticker) => {
+    if (!selectedChat || busy) return;
+    setBusy(true);
+    setError("");
+    const body = sticker.emoji || sticker.label;
+    const { error: sendError } = await client.from("messages").insert({
+      conversation_id: selectedChat.id,
+      sender_id: user.id,
+      body,
+      linkify_urls: false,
+      attachments: [],
+      sticker: { emoji: sticker.emoji, label: sticker.label, image: sticker.image || "" },
+    });
+    setBusy(false);
+    if (sendError) { setError(sendError.message); return; }
+    setStickerPickerOpen(false);
+    await reloadData();
+  };
+
+  const toggleReaction = async (message, emoji) => {
+    if (busy) return;
+    setBusy(true);
+    setError("");
+    const ownReaction = message.reactions.find((reaction) => reaction.emoji === emoji && reaction.mine);
+    const result = ownReaction
+      ? await client.from("message_reactions").delete().eq("message_id", message.id).eq("user_id", user.id).eq("emoji", emoji)
+      : await client.from("message_reactions").insert({ message_id: message.id, user_id: user.id, emoji });
+    setBusy(false);
+    if (result.error) { setError(result.error.message); return; }
+    setReactionPickerId(null);
+    await reloadData();
+  };
+
+  const deleteMessage = async (message) => {
+    if (message.sender_id !== user.id || !window.confirm("このメッセージをトーク全員から削除しますか？")) return;
+    setBusy(true);
+    setError("");
+    const { error: deleteError } = await client.from("messages").delete().eq("id", message.id);
+    if (deleteError) {
+      setBusy(false);
+      setError(deleteError.message);
+      return;
+    }
+    const attachmentPaths = message.attachments.map((file) => file.path);
+    if (attachmentPaths.length) {
+      const { error: cleanupError } = await client.storage.from("chat-files").remove(attachmentPaths);
+      if (cleanupError) setError(`メッセージは削除しましたが、添付ファイルの削除に失敗しました: ${cleanupError.message}`);
+    }
+    setBusy(false);
+    setReactionPickerId(null);
+    await reloadData();
+  };
+
+  const addCustomSticker = (event) => {
+    event.preventDefault();
+    const label = stickerDraft.label.trim();
+    if (!label || (!stickerDraft.emoji.trim() && !stickerDraft.image)) return;
+    setPreferences((current) => ({
+      ...current,
+      customStickers: [...current.customStickers, {
+        id: crypto.randomUUID(),
+        emoji: stickerDraft.emoji.trim(),
+        label,
+        category: stickerDraft.category,
+        image: stickerDraft.image,
+      }],
+    }));
+    setStickerDraft({ emoji: "", label: "", category: STICKER_CATEGORIES[0], image: "" });
+    if (stickerImageInputRef.current) stickerImageInputRef.current.value = "";
+  };
+
+  const chooseStickerImage = (event) => {
+    const file = event.currentTarget.files?.[0];
+    event.currentTarget.value = "";
+    if (!file) return;
+    if (!file.type.startsWith("image/") || file.size > 512 * 1024) {
+      setError("スタンプ画像は512 KB以下の画像を選択してください。");
+      return;
+    }
+    const reader = new FileReader();
+    reader.onload = () => {
+      if (typeof reader.result === "string") setStickerDraft((current) => ({ ...current, image: reader.result }));
+    };
+    reader.onerror = () => setError("スタンプ画像を読み込めませんでした。");
+    reader.readAsDataURL(file);
   };
 
   const updateProfileImage = async (event) => {
@@ -335,7 +520,7 @@ export default function RemoteApp({ client }) {
   if (!user || !profile) return <div className="remote-state"><h1>チャットに接続できません</h1><p>{error || "Supabaseの設定を確認してください。"}</p></div>;
 
   return (
-    <main className={`remote-app ${selectedId ? "has-selection" : ""}`}>
+    <main className={`remote-app ${selectedId ? "has-selection" : ""}`} data-theme={preferences.theme} data-wallpaper={preferences.wallpaper} data-font-size={preferences.fontSize}>
       <aside className="remote-sidebar">
         <header className="remote-profile">
           <div className="remote-avatar">{profile.avatar_url ? <img src={profile.avatar_url} alt="" /> : profile.display_name.slice(0, 1)}</div>
@@ -344,6 +529,7 @@ export default function RemoteApp({ client }) {
             setDisplayNameDraft(profile.display_name);
             setDialog("profile");
           }}>名前</button>
+          <button type="button" className="remote-avatar-change" onClick={() => setDialog("settings")}>設定</button>
           <label className="remote-avatar-change" title="プロフィール画像を変更">
             <input ref={avatarInputRef} type="file" accept="image/*" onChange={updateProfileImage} />
             画像
@@ -403,7 +589,11 @@ export default function RemoteApp({ client }) {
             <header className="remote-chat-header">
               <button className="remote-back" onClick={() => setSelectedId(null)} aria-label="トーク一覧に戻る">‹</button>
               <div><h1>{selectedChat.name}</h1><span>{selectedChat.kind === "group" ? `${selectedChat.members.length}人のグループ` : "友だち"}</span></div>
-              <button onClick={() => setLinkify((value) => !value)} aria-pressed={linkify}>URLリンク {linkify ? "ON" : "OFF"}</button>
+              <button onClick={() => {
+                const next = !linkify;
+                setLinkify(next);
+                setPreferences((current) => ({ ...current, linkifyUrls: next }));
+              }} aria-pressed={linkify}>URLリンク {linkify ? "ON" : "OFF"}</button>
             </header>
             <div className="remote-messages">
               {selectedChat.messages.map((message) => {
@@ -413,7 +603,20 @@ export default function RemoteApp({ client }) {
                     {selectedChat.kind === "group" && message.sender_id !== user.id && <small>{sender?.display_name ?? "メンバー"}</small>}
                     {message.withdrawn ? <p className="remote-withdrawn">メッセージの送信を取り消しました</p> : (
                       <>
-                        {message.body && <p>{messageText(message.body, message.linkify_urls)}</p>}
+                        {message.replyMessage && (
+                          <div className="remote-reply-quote">
+                            <strong>{selectedChat.members.find((member) => member.id === message.replyMessage.sender_id)?.display_name ?? "メッセージ"}</strong>
+                            <span>{message.replyMessage.sticker?.label || message.replyMessage.body || "添付ファイル"}</span>
+                          </div>
+                        )}
+                        {message.sticker ? (
+                          <div className="remote-sticker">
+                            {message.sticker.image?.startsWith("data:image/")
+                              ? <img src={message.sticker.image} alt={message.sticker.label} />
+                              : <span>{message.sticker.emoji || message.body}</span>}
+                            <small>{message.sticker.label}</small>
+                          </div>
+                        ) : message.body && <p>{messageText(message.body, message.linkify_urls)}</p>}
                         {message.attachments.map((file) => file.type.startsWith("image/") ? (
                           <a href={file.url} target="_blank" rel="noopener noreferrer" key={file.path}><img className="remote-image" src={file.url} alt={file.name} /></a>
                         ) : file.type.startsWith("video/") ? (
@@ -424,28 +627,88 @@ export default function RemoteApp({ client }) {
                       </>
                     )}
                     <time>{new Date(message.created_at).toLocaleTimeString("ja-JP", { hour: "2-digit", minute: "2-digit" })}</time>
-                    {message.sender_id === user.id && !message.withdrawn && <button className="remote-unsend" onClick={async () => {
-                      setError("");
-                      const { error: withdrawError } = await client.from("messages").update({ withdrawn: true, body: "", attachments: [] }).eq("id", message.id);
-                      if (withdrawError) {
-                        setError(withdrawError.message);
-                        return;
-                      }
-                      const attachmentPaths = message.attachments.map((file) => file.path);
-                      if (attachmentPaths.length) {
-                        const { error: cleanupError } = await client.storage.from("chat-files").remove(attachmentPaths);
-                        if (cleanupError) setError(`送信は取り消しましたが、添付ファイルの削除に失敗しました: ${cleanupError.message}`);
-                      }
-                      await reloadData();
-                    }}>送信取消</button>}
+                    {!message.withdrawn && (
+                      <div className="remote-message-actions">
+                        <button type="button" onClick={() => {
+                          setReplyingTo(message);
+                          setReactionPickerId(null);
+                          composerRef.current?.focus();
+                        }}>返信</button>
+                        <button type="button" onClick={() => setReactionPickerId((current) => current === message.id ? null : message.id)}>リアクション</button>
+                        {message.sender_id === user.id && <button type="button" onClick={() => deleteMessage(message)} disabled={busy}>削除</button>}
+                        {message.sender_id === user.id && <button type="button" className="remote-unsend" onClick={async () => {
+                          if (busy) return;
+                          setBusy(true);
+                          setError("");
+                          const { error: withdrawError } = await client.from("messages").update({
+                            withdrawn: true,
+                            body: "",
+                            attachments: [],
+                            sticker: null,
+                            reply_to: null,
+                          }).eq("id", message.id);
+                          if (withdrawError) {
+                            setBusy(false);
+                            setError(withdrawError.message);
+                            return;
+                          }
+                          const attachmentPaths = message.attachments.map((file) => file.path);
+                          if (attachmentPaths.length) {
+                            const { error: cleanupError } = await client.storage.from("chat-files").remove(attachmentPaths);
+                            if (cleanupError) setError(`送信は取り消しましたが、添付ファイルの削除に失敗しました: ${cleanupError.message}`);
+                          }
+                          setBusy(false);
+                          await reloadData();
+                        }}>送信取消</button>}
+                      </div>
+                    )}
+                    {reactionPickerId === message.id && (
+                      <div className="remote-reaction-picker">
+                        {QUICK_REACTIONS.map((emoji) => <button key={emoji} type="button" onClick={() => toggleReaction(message, emoji)} disabled={busy}>{emoji}</button>)}
+                      </div>
+                    )}
+                    {message.reactions.length > 0 && (
+                      <div className="remote-reaction-list">
+                        {message.reactions.map((reaction) => (
+                          <button key={reaction.emoji} type="button" className={reaction.mine ? "reacted" : ""} onClick={() => toggleReaction(message, reaction.emoji)} disabled={busy}>
+                            {reaction.emoji}<span>{reaction.count}</span>
+                          </button>
+                        ))}
+                      </div>
+                    )}
                   </article>
                 );
               })}
             </div>
             <form className="remote-composer" onSubmit={submitMessage}>
+              {replyingTo && (
+                <div className="remote-reply-preview">
+                  <div><strong>返信先</strong><span>{replyingTo.sticker?.label || replyingTo.body || "添付ファイル"}</span></div>
+                  <button type="button" onClick={() => setReplyingTo(null)} aria-label="返信をキャンセル">×</button>
+                </div>
+              )}
               <input ref={fileInputRef} type="file" multiple onChange={(event) => setFiles(Array.from(event.target.files ?? []))} />
               {files.length > 0 && <span>{files.map((file) => file.name).join("、")}</span>}
-              <textarea value={draft} onChange={(event) => setDraft(event.target.value)} placeholder="メッセージを入力" />
+              <button type="button" className="remote-sticker-toggle" onClick={() => {
+                setStickerCategory("すべて");
+                setStickerPickerOpen((open) => !open);
+              }}>スタンプ</button>
+              {stickerPickerOpen && (
+                <div className="remote-sticker-picker">
+                  <div className="remote-sticker-categories">
+                    {["すべて", ...STICKER_CATEGORIES].map((category) => <button type="button" key={category} className={stickerCategory === category ? "active" : ""} onClick={() => setStickerCategory(category)}>{category}</button>)}
+                  </div>
+                  <div className="remote-sticker-grid">
+                    {allStickers.filter((sticker) => stickerCategory === "すべて" || sticker.category === stickerCategory).map((sticker) => (
+                      <button type="button" key={sticker.id ?? `${sticker.category}-${sticker.label}`} onClick={() => sendSticker(sticker)} disabled={busy}>
+                        {sticker.image ? <img src={sticker.image} alt="" /> : <span>{sticker.emoji}</span>}
+                        <small>{sticker.label}</small>
+                      </button>
+                    ))}
+                  </div>
+                </div>
+              )}
+              <textarea ref={composerRef} value={draft} onChange={(event) => setDraft(event.target.value)} placeholder="メッセージを入力" />
               <button type="submit" disabled={busy || (!draft.trim() && files.length === 0)}>{busy ? "送信中…" : "送信"}</button>
             </form>
           </>
@@ -483,6 +746,66 @@ export default function RemoteApp({ client }) {
             <p>友だちやグループに表示される名前です。</p>
             <div><button type="button" onClick={() => setDialog("")}>キャンセル</button><button type="submit" disabled={busy}>保存</button></div>
           </form>
+        </div>
+      )}
+      {dialog === "settings" && (
+        <div className="remote-modal-backdrop">
+          <section className="remote-modal remote-settings-modal" role="dialog" aria-modal="true" aria-labelledby="remote-settings-title">
+            <h2 id="remote-settings-title">トーク設定</h2>
+            <div className="remote-settings-grid">
+              <label>アクセントカラー
+                <select value={preferences.theme} onChange={(event) => setPreferences((current) => ({ ...current, theme: event.target.value }))}>
+                  <option value="mint">ミント</option><option value="lavender">ラベンダー</option><option value="blue">ブルー</option>
+                </select>
+              </label>
+              <label>トーク背景
+                <select value={preferences.wallpaper} onChange={(event) => setPreferences((current) => ({ ...current, wallpaper: event.target.value }))}>
+                  <option value="mist">ミスト</option><option value="sky">スカイ</option><option value="peach">ピーチ</option>
+                </select>
+              </label>
+              <label>文字サイズ
+                <select value={preferences.fontSize} onChange={(event) => setPreferences((current) => ({ ...current, fontSize: event.target.value }))}>
+                  <option value="small">小</option><option value="normal">標準</option><option value="large">大</option>
+                </select>
+              </label>
+              <label>送信URLをリンク化
+                <select value={preferences.linkifyUrls ? "on" : "off"} onChange={(event) => {
+                  const enabled = event.target.value === "on";
+                  setPreferences((current) => ({ ...current, linkifyUrls: enabled }));
+                  setLinkify(enabled);
+                }}>
+                  <option value="on">オン</option><option value="off">オフ</option>
+                </select>
+              </label>
+            </div>
+            <h3>マイスタンプ</h3>
+            <form className="remote-sticker-form" onSubmit={addCustomSticker}>
+              <input value={stickerDraft.emoji} maxLength={12} onChange={(event) => setStickerDraft((current) => ({ ...current, emoji: event.target.value }))} placeholder="絵文字（例: 🐼）" />
+              <input value={stickerDraft.label} maxLength={20} onChange={(event) => setStickerDraft((current) => ({ ...current, label: event.target.value }))} placeholder="スタンプ名" required />
+              <select value={stickerDraft.category} onChange={(event) => setStickerDraft((current) => ({ ...current, category: event.target.value }))}>
+                {STICKER_CATEGORIES.map((category) => <option key={category} value={category}>{category}</option>)}
+              </select>
+              <div className="remote-sticker-image-control">
+                {stickerDraft.image && <img src={stickerDraft.image} alt="スタンププレビュー" />}
+                <input ref={stickerImageInputRef} type="file" accept="image/*" onChange={chooseStickerImage} />
+                <small>画像は512 KB以下。追加したスタンプはこの端末に保存されます。</small>
+              </div>
+              <button type="submit" disabled={!stickerDraft.label.trim() || (!stickerDraft.emoji.trim() && !stickerDraft.image)}>スタンプを追加</button>
+            </form>
+            <div className="remote-custom-stickers">
+              {preferences.customStickers.map((sticker) => (
+                <div key={sticker.id}>
+                  {sticker.image ? <img src={sticker.image} alt="" /> : <span>{sticker.emoji}</span>}
+                  <strong>{sticker.label}</strong>
+                  <button type="button" onClick={() => setPreferences((current) => ({
+                    ...current,
+                    customStickers: current.customStickers.filter((item) => item.id !== sticker.id),
+                  }))}>削除</button>
+                </div>
+              ))}
+            </div>
+            <div><button type="button" onClick={() => setDialog("")}>閉じる</button></div>
+          </section>
         </div>
       )}
     </main>

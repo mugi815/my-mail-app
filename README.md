@@ -16,21 +16,22 @@ Without Supabase configuration, the app opens in local demo mode. Demo data is s
 1. Create a Supabase project.
 2. In **Authentication → Providers**, enable **Anonymous Sign-Ins**. Each browser will receive its own account without requiring an email address.
 3. Open the Supabase **SQL Editor**, paste in [`supabase/schema.sql`](./supabase/schema.sql), and run it once on the new project.
-4. In the project API settings, copy the **Project URL** and the **publishable key** (or legacy `anon` key). Do not use or expose the `service_role` key in this app.
-5. Copy `.env.example` to `.env.local` and fill in the values:
+4. Run [`supabase/chat-enhancements.sql`](./supabase/chat-enhancements.sql) in the SQL Editor to enable shared reactions and sticker messages. If the project already has the original schema, run this enhancement script only; do not rerun the original schema.
+5. In the project API settings, copy the **Project URL** and the **publishable key** (or legacy `anon` key). Do not use or expose the `service_role` key in this app.
+6. Copy `.env.example` to `.env.local` and fill in the values:
 
    ```dotenv
    VITE_SUPABASE_URL=https://your-project.supabase.co
    VITE_SUPABASE_ANON_KEY=your-publishable-or-anon-key
    ```
 
-6. Restart the Vite server. In Codespaces, run:
+7. Restart the Vite server. In Codespaces, run:
 
    ```sh
    npm run dev -- --host 0.0.0.0 --port 5173
    ```
 
-7. Set port `5173` visibility to **Public** in the Codespaces Ports panel, then share its forwarded URL with your friends.
+8. Set port `5173` visibility to **Public** in the Codespaces Ports panel, then share its forwarded URL with your friends.
 
 With both environment variables set, the app selects the shared Supabase interface. People can find one another by chat ID and must accept friend requests before starting a conversation. Row-level security in the schema restricts conversations and messages to their members.
 
