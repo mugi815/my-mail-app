@@ -25,6 +25,7 @@ const messageText = (body, enabled) => {
 
 const fileSize = (size) => size < 1048576 ? `${Math.max(1, Math.round(size / 1024))} KB` : `${(size / 1048576).toFixed(1)} MB`;
 const QUICK_REACTIONS = ["❤️", "👍", "😂", "😮", "😢", "🙏"];
+const EMOJI_OPTIONS = ["😀", "😂", "🥹", "😍", "😊", "🤔", "🎉", "👍", "🙏", "❤️", "✨", "🌸"];
 const STICKER_CATEGORIES = ["あいさつ", "リアクション", "気持ち", "日常", "季節"];
 const DEFAULT_STICKERS = [
   { emoji: "👋", label: "こんにちは", category: "あいさつ" },
@@ -86,10 +87,12 @@ export default function RemoteApp({ client }) {
   const [dialog, setDialog] = useState("");
   const [preferences, setPreferences] = useState(loadRemotePreferences);
   const [replyingTo, setReplyingTo] = useState(null);
+  const [openMenuId, setOpenMenuId] = useState(null);
   const [reactionPickerId, setReactionPickerId] = useState(null);
-  const [stickerPickerOpen, setStickerPickerOpen] = useState(false);
+  const [composerPicker, setComposerPicker] = useState(null);
   const [stickerCategory, setStickerCategory] = useState("すべて");
   const [stickerDraft, setStickerDraft] = useState({ emoji: "", label: "", category: STICKER_CATEGORIES[0], image: "" });
+  const [searchQuery, setSearchQuery] = useState("");
   const [loading, setLoading] = useState(true);
   const [busy, setBusy] = useState(false);
   const [linkify, setLinkify] = useState(preferences.linkifyUrls);
@@ -113,8 +116,9 @@ export default function RemoteApp({ client }) {
 
   useEffect(() => {
     setReplyingTo(null);
+    setOpenMenuId(null);
     setReactionPickerId(null);
-    setStickerPickerOpen(false);
+    setComposerPicker(null);
     setFiles([]);
   }, [selectedId]);
 
@@ -406,7 +410,7 @@ export default function RemoteApp({ client }) {
     });
     setBusy(false);
     if (sendError) { setError(sendError.message); return; }
-    setStickerPickerOpen(false);
+    setComposerPicker(null);
     await reloadData();
   };
 
@@ -520,291 +524,277 @@ export default function RemoteApp({ client }) {
   if (!user || !profile) return <div className="remote-state"><h1>チャットに接続できません</h1><p>{error || "Supabaseの設定を確認してください。"}</p></div>;
 
   return (
-    <main className={`remote-app ${selectedId ? "has-selection" : ""}`} data-theme={preferences.theme} data-wallpaper={preferences.wallpaper} data-font-size={preferences.fontSize}>
-      <aside className="remote-sidebar">
-        <header className="remote-profile">
-          <div className="remote-avatar">{profile.avatar_url ? <img src={profile.avatar_url} alt="" /> : profile.display_name.slice(0, 1)}</div>
-          <div><strong>{profile.display_name}</strong><small>{profile.handle}</small></div>
-          <button type="button" className="remote-avatar-change" onClick={() => {
-            setDisplayNameDraft(profile.display_name);
-            setDialog("profile");
-          }}>名前</button>
-          <button type="button" className="remote-avatar-change" onClick={() => setDialog("settings")}>設定</button>
-          <label className="remote-avatar-change" title="プロフィール画像を変更">
-            <input ref={avatarInputRef} type="file" accept="image/*" onChange={updateProfileImage} />
-            画像
-          </label>
+    <main className={`messenger remote-messenger ${selectedId ? "chat-open" : ""}`} data-theme={preferences.theme} data-wallpaper={preferences.wallpaper} data-font-size={preferences.fontSize}>
+      <aside className="conversation-panel">
+        <header className="conversation-header">
+          <div className="my-profile">
+            <div className="avatar my-avatar">{profile.avatar_url ? <img src={profile.avatar_url} alt="" /> : profile.display_name.slice(0, 1)}</div>
+            <div><strong>メッセージ</strong><span>{profile.display_name}</span></div>
+          </div>
+          <div className="conversation-actions">
+            <button className="round-button settings-button" onClick={() => setDialog("settings")} aria-label="設定を開く" title="設定">⚙</button>
+            <button className="round-button friend-button" onClick={() => { setError(""); setFriendResult(null); setDialog("friends"); }} aria-label="友だち管理" title="友だち">♙</button>
+            <button className="round-button new-chat" onClick={() => { setGroupName(""); setGroupMemberIds([]); setDialog("group"); }} aria-label="グループを作成" title="グループを作成">＋</button>
+          </div>
         </header>
         {error && <p className="remote-error" role="status">{error}</p>}
-
-        <form className="remote-friend-form" onSubmit={searchFriend}>
-          <h2>友だちIDで検索</h2>
-          <input value={friendId} onChange={(event) => setFriendId(event.target.value)} placeholder="CHAT-XXXXXXXX" />
-          <button disabled={!friendId.trim() || busy}>検索・申請</button>
-          {friendResult && (
-            <div className="remote-friend-result">
-              <span>{friendResult.display_name} · {friendResult.handle}</span>
-              <button type="button" onClick={sendFriendRequest} disabled={busy}>申請を送る</button>
-            </div>
-          )}
-        </form>
-
-        {requests.some((request) => request.addressee_id === user.id && request.status === "pending") && (
-          <section className="remote-requests">
-            <h2>友だち申請</h2>
-            {requests.filter((request) => request.addressee_id === user.id && request.status === "pending").map((request) => (
-              <div className="remote-request" key={request.id}>
-                <span>{request.requester?.display_name ?? "ユーザー"}（{request.requester?.handle ?? "ID取得不可"}）</span>
-                <button onClick={() => answerRequest(request.id, true)} disabled={busy}>承認</button>
-                <button onClick={() => answerRequest(request.id, false)} disabled={busy}>拒否</button>
-              </div>
-            ))}
-          </section>
-        )}
-
-        <section className="remote-friends">
-          <div className="remote-section-title"><h2>友だち · {acceptedFriends.length}</h2><button onClick={() => setDialog("group")}>グループ作成</button></div>
-          {acceptedFriends.map((friend) => (
-            <button className="remote-friend" key={friend.id} onClick={() => openDirectMessage(friend)} disabled={busy}>
-              <span className="remote-avatar small">{friend.avatar_url ? <img src={friend.avatar_url} alt="" /> : friend.display_name.slice(0, 1)}</span>
-              <span><strong>{friend.display_name}</strong><small>{friend.handle}</small></span>
-            </button>
-          ))}
-        </section>
-
-        <section className="remote-conversations">
-          <h2>トーク</h2>
-          {chats.map((chat) => (
-            <button className={`remote-conversation ${selectedId === chat.id ? "active" : ""}`} key={chat.id} onClick={() => setSelectedId(chat.id)}>
-              <strong>{chat.name}</strong>
-              <span>{chat.messages.at(-1)?.body || (chat.kind === "group" ? "グループチャット" : "トークを始めましょう")}</span>
-            </button>
-          ))}
-        </section>
+        <label className="chat-search">
+          <span aria-hidden="true">⌕</span>
+          <input value={searchQuery} onChange={(event) => setSearchQuery(event.target.value)} placeholder="トークを検索" />
+        </label>
+        <div className="conversation-list">
+          <h1>トーク</h1>
+          {chats.filter((chat) => `${chat.name} ${chat.messages.at(-1)?.body ?? ""}`.toLowerCase().includes(searchQuery.toLowerCase())).map((chat) => {
+            const lastMessage = chat.messages.at(-1);
+            const other = chat.members.find((member) => member.id !== user.id);
+            return (
+              <button className={`conversation ${selectedId === chat.id ? "active" : ""}`} key={chat.id} onClick={() => setSelectedId(chat.id)}>
+                <div className="avatar" style={{ background: chat.kind === "group" ? "#72a1cc" : "#71b797" }}>
+                  {chat.kind === "group" ? "👥" : other?.avatar_url ? <img src={other.avatar_url} alt="" /> : other?.display_name.slice(0, 1) || "?"}
+                </div>
+                <div className="conversation-text">
+                  <div className="conversation-top"><strong>{chat.name}{chat.kind === "group" && <span className="group-badge">GROUP</span>}</strong><time>{lastMessage ? new Date(lastMessage.created_at).toLocaleTimeString("ja-JP", { hour: "2-digit", minute: "2-digit" }) : ""}</time></div>
+                  <div className="conversation-bottom"><span>{lastMessage?.withdrawn ? "メッセージの送信を取り消しました" : lastMessage?.sticker?.label || lastMessage?.body || (lastMessage?.attachments.length ? "ファイルを送信しました" : "トークを始めましょう")}</span></div>
+                </div>
+              </button>
+            );
+          })}
+          {chats.length === 0 && <p className="no-conversations">友だちを追加してトークを始めましょう</p>}
+        </div>
+        <footer className="panel-footer"><span className="status-dot" />Supabaseで同期中</footer>
       </aside>
 
-      <section className="remote-chat">
+      <section className="chat-panel">
         {selectedChat ? (
           <>
-            <header className="remote-chat-header">
-              <button className="remote-back" onClick={() => setSelectedId(null)} aria-label="トーク一覧に戻る">‹</button>
-              <div><h1>{selectedChat.name}</h1><span>{selectedChat.kind === "group" ? `${selectedChat.members.length}人のグループ` : "友だち"}</span></div>
-              <button onClick={() => {
+            <header className="chat-header">
+              <button className="round-button mobile-back" onClick={() => setSelectedId(null)} aria-label="トーク一覧に戻る">‹</button>
+              <div className="avatar header-avatar" style={{ background: selectedChat.kind === "group" ? "#72a1cc" : "#71b797" }}>
+                {selectedChat.kind === "group" ? "👥" : (() => {
+                  const other = selectedChat.members.find((member) => member.id !== user.id);
+                  return other?.avatar_url ? <img src={other.avatar_url} alt="" /> : other?.display_name.slice(0, 1) || "?";
+                })()}
+              </div>
+              <div className="chat-contact">
+                <strong>{selectedChat.name}</strong>
+                <span>{selectedChat.kind === "group" ? `${selectedChat.members.length}人 · ${selectedChat.members.map((member) => member.display_name).join("、")}` : "友だち"}</span>
+              </div>
+              <button className={`round-button url-toggle-button ${linkify ? "enabled" : ""}`} onClick={() => {
                 const next = !linkify;
                 setLinkify(next);
                 setPreferences((current) => ({ ...current, linkifyUrls: next }));
-              }} aria-pressed={linkify}>URLリンク {linkify ? "ON" : "OFF"}</button>
+              }} aria-pressed={linkify} title={`URLリンク ${linkify ? "ON" : "OFF"}`}>↗</button>
             </header>
-            <div className="remote-messages">
-              {selectedChat.messages.map((message) => {
+            <div className="message-area">
+              <div className="date-divider"><span>メッセージ</span></div>
+              {selectedChat.messages.map((message, index) => {
+                const previous = selectedChat.messages[index - 1];
+                const messageDate = new Date(message.created_at).toLocaleDateString("ja-JP");
+                const previousDate = previous ? new Date(previous.created_at).toLocaleDateString("ja-JP") : "";
                 const sender = selectedChat.members.find((member) => member.id === message.sender_id);
                 return (
-                  <article className={`remote-message ${message.sender_id === user.id ? "mine" : ""}`} key={message.id}>
-                    {selectedChat.kind === "group" && message.sender_id !== user.id && <small>{sender?.display_name ?? "メンバー"}</small>}
-                    {message.withdrawn ? <p className="remote-withdrawn">メッセージの送信を取り消しました</p> : (
-                      <>
-                        {message.replyMessage && (
-                          <div className="remote-reply-quote">
-                            <strong>{selectedChat.members.find((member) => member.id === message.replyMessage.sender_id)?.display_name ?? "メッセージ"}</strong>
-                            <span>{message.replyMessage.sticker?.label || message.replyMessage.body || "添付ファイル"}</span>
+                  <React.Fragment key={message.id}>
+                    {messageDate !== previousDate && <div className="date-label">{messageDate}</div>}
+                    <div className={`message-line ${message.sender_id === user.id ? "mine" : ""}`}>
+                      {message.sender_id !== user.id && <div className="avatar message-avatar" style={{ background: "#71b797" }}>{sender?.avatar_url ? <img src={sender.avatar_url} alt="" /> : sender?.display_name.slice(0, 1) || "?"}</div>}
+                      <div className="message-content">
+                        {selectedChat.kind === "group" && message.sender_id !== user.id && <span className="message-sender">{sender?.display_name ?? "メンバー"}</span>}
+                        <div className="message-bottom">
+                          {message.sender_id === user.id && <span className="read-status">{new Date(message.created_at).toLocaleTimeString("ja-JP", { hour: "2-digit", minute: "2-digit" })}</span>}
+                          <div className="bubble-wrap">
+                            {message.replyMessage && (
+                              <div className="reply-quote">
+                                <span>{selectedChat.members.find((member) => member.id === message.replyMessage.sender_id)?.display_name ?? "メッセージ"}</span>
+                                <p>{message.replyMessage.sticker?.label || message.replyMessage.body || "添付ファイル"}</p>
+                              </div>
+                            )}
+                            {message.withdrawn ? <div className="bubble withdrawn-bubble">メッセージの送信を取り消しました</div> : (
+                              <>
+                                {message.attachments.length > 0 && (
+                                  <div className="message-attachments">
+                                    {message.attachments.map((file) => file.type.startsWith("image/") ? (
+                                      <a className="image-attachment" href={file.url} target="_blank" rel="noopener noreferrer" key={file.path}><img src={file.url} alt={file.name} /></a>
+                                    ) : file.type.startsWith("video/") ? (
+                                      <div className="video-attachment" key={file.path}><video src={file.url} controls preload="metadata" /><span>{file.name}</span></div>
+                                    ) : (
+                                      <a className="file-attachment" href={file.url} download={file.name} key={file.path}><span><strong>{file.name}</strong><small>{fileSize(file.size)}</small></span></a>
+                                    ))}
+                                  </div>
+                                )}
+                                {message.sticker ? (
+                                  <div className="bubble sticker-bubble">
+                                    {message.sticker.image?.startsWith("data:image/") ? <img className="sticker-message-image" src={message.sticker.image} alt={message.sticker.label} /> : <span className="sticker-message-emoji">{message.sticker.emoji || message.body}</span>}
+                                    <span className="sticker-message-label">{message.sticker.label}</span>
+                                  </div>
+                                ) : message.body && <div className="bubble">{messageText(message.body, message.linkify_urls)}</div>}
+                              </>
+                            )}
+                            {!message.withdrawn && (
+                              <div className="message-tools">
+                                <button className="message-menu-button" aria-label="メッセージの操作" aria-expanded={openMenuId === message.id} onClick={() => {
+                                  setOpenMenuId((current) => current === message.id ? null : message.id);
+                                  setReactionPickerId(null);
+                                }}>•••</button>
+                                {openMenuId === message.id && (
+                                  <div className="message-menu">
+                                    <button onClick={() => { setReplyingTo(message); setOpenMenuId(null); composerRef.current?.focus(); }}>返信</button>
+                                    <button onClick={() => { setReactionPickerId(message.id); setOpenMenuId(null); }}>リアクション</button>
+                                    {message.sender_id === user.id && <button onClick={() => { setOpenMenuId(null); deleteMessage(message); }}>削除</button>}
+                                    {message.sender_id === user.id && <button className="unsend-action" onClick={async () => {
+                                      if (busy) return;
+                                      setBusy(true);
+                                      setError("");
+                                      const { error: withdrawError } = await client.from("messages").update({ withdrawn: true, body: "", attachments: [], sticker: null, reply_to: null }).eq("id", message.id);
+                                      if (withdrawError) {
+                                        setBusy(false);
+                                        setError(withdrawError.message);
+                                        return;
+                                      }
+                                      const paths = message.attachments.map((file) => file.path);
+                                      if (paths.length) {
+                                        const { error: cleanupError } = await client.storage.from("chat-files").remove(paths);
+                                        if (cleanupError) setError(`送信は取り消しましたが、添付ファイルの削除に失敗しました: ${cleanupError.message}`);
+                                      }
+                                      setBusy(false);
+                                      setOpenMenuId(null);
+                                      await reloadData();
+                                    }}>送信を取り消す</button>}
+                                  </div>
+                                )}
+                                {reactionPickerId === message.id && (
+                                  <div className="reaction-picker">
+                                    {QUICK_REACTIONS.map((emoji) => <button key={emoji} onClick={() => toggleReaction(message, emoji)} aria-label={`${emoji}でリアクション`} disabled={busy}>{emoji}</button>)}
+                                  </div>
+                                )}
+                              </div>
+                            )}
+                            {message.reactions.length > 0 && (
+                              <div className={`reaction-list ${message.sender_id === user.id ? "align-right" : ""}`}>
+                                {message.reactions.map((reaction) => <button key={reaction.emoji} className={reaction.mine ? "reacted" : ""} onClick={() => toggleReaction(message, reaction.emoji)}>{reaction.emoji}<span>{reaction.count}</span></button>)}
+                              </div>
+                            )}
                           </div>
-                        )}
-                        {message.sticker ? (
-                          <div className="remote-sticker">
-                            {message.sticker.image?.startsWith("data:image/")
-                              ? <img src={message.sticker.image} alt={message.sticker.label} />
-                              : <span>{message.sticker.emoji || message.body}</span>}
-                            <small>{message.sticker.label}</small>
-                          </div>
-                        ) : message.body && <p>{messageText(message.body, message.linkify_urls)}</p>}
-                        {message.attachments.map((file) => file.type.startsWith("image/") ? (
-                          <a href={file.url} target="_blank" rel="noopener noreferrer" key={file.path}><img className="remote-image" src={file.url} alt={file.name} /></a>
-                        ) : file.type.startsWith("video/") ? (
-                          <video key={file.path} className="remote-video" src={file.url} controls />
-                        ) : (
-                          <a className="remote-file" key={file.path} href={file.url} download={file.name}>{file.name} · {fileSize(file.size)}</a>
-                        ))}
-                      </>
-                    )}
-                    <time>{new Date(message.created_at).toLocaleTimeString("ja-JP", { hour: "2-digit", minute: "2-digit" })}</time>
-                    {!message.withdrawn && (
-                      <div className="remote-message-actions">
-                        <button type="button" onClick={() => {
-                          setReplyingTo(message);
-                          setReactionPickerId(null);
-                          composerRef.current?.focus();
-                        }}>返信</button>
-                        <button type="button" onClick={() => setReactionPickerId((current) => current === message.id ? null : message.id)}>リアクション</button>
-                        {message.sender_id === user.id && <button type="button" onClick={() => deleteMessage(message)} disabled={busy}>削除</button>}
-                        {message.sender_id === user.id && <button type="button" className="remote-unsend" onClick={async () => {
-                          if (busy) return;
-                          setBusy(true);
-                          setError("");
-                          const { error: withdrawError } = await client.from("messages").update({
-                            withdrawn: true,
-                            body: "",
-                            attachments: [],
-                            sticker: null,
-                            reply_to: null,
-                          }).eq("id", message.id);
-                          if (withdrawError) {
-                            setBusy(false);
-                            setError(withdrawError.message);
-                            return;
-                          }
-                          const attachmentPaths = message.attachments.map((file) => file.path);
-                          if (attachmentPaths.length) {
-                            const { error: cleanupError } = await client.storage.from("chat-files").remove(attachmentPaths);
-                            if (cleanupError) setError(`送信は取り消しましたが、添付ファイルの削除に失敗しました: ${cleanupError.message}`);
-                          }
-                          setBusy(false);
-                          await reloadData();
-                        }}>送信取消</button>}
+                          {message.sender_id !== user.id && <time className="message-time">{new Date(message.created_at).toLocaleTimeString("ja-JP", { hour: "2-digit", minute: "2-digit" })}</time>}
+                        </div>
                       </div>
-                    )}
-                    {reactionPickerId === message.id && (
-                      <div className="remote-reaction-picker">
-                        {QUICK_REACTIONS.map((emoji) => <button key={emoji} type="button" onClick={() => toggleReaction(message, emoji)} disabled={busy}>{emoji}</button>)}
-                      </div>
-                    )}
-                    {message.reactions.length > 0 && (
-                      <div className="remote-reaction-list">
-                        {message.reactions.map((reaction) => (
-                          <button key={reaction.emoji} type="button" className={reaction.mine ? "reacted" : ""} onClick={() => toggleReaction(message, reaction.emoji)} disabled={busy}>
-                            {reaction.emoji}<span>{reaction.count}</span>
-                          </button>
-                        ))}
-                      </div>
-                    )}
-                  </article>
+                    </div>
+                  </React.Fragment>
                 );
               })}
+              {selectedChat.messages.length === 0 && <p className="empty-chat">最初のメッセージを送ってみましょう</p>}
             </div>
-            <form className="remote-composer" onSubmit={submitMessage}>
+            <form className="message-composer" onSubmit={submitMessage}>
               {replyingTo && (
-                <div className="remote-reply-preview">
+                <div className="reply-preview">
                   <div><strong>返信先</strong><span>{replyingTo.sticker?.label || replyingTo.body || "添付ファイル"}</span></div>
                   <button type="button" onClick={() => setReplyingTo(null)} aria-label="返信をキャンセル">×</button>
                 </div>
               )}
-              <input ref={fileInputRef} type="file" multiple onChange={(event) => setFiles(Array.from(event.target.files ?? []))} />
-              {files.length > 0 && <span>{files.map((file) => file.name).join("、")}</span>}
-              <button type="button" className="remote-sticker-toggle" onClick={() => {
-                setStickerCategory("すべて");
-                setStickerPickerOpen((open) => !open);
-              }}>スタンプ</button>
-              {stickerPickerOpen && (
-                <div className="remote-sticker-picker">
-                  <div className="remote-sticker-categories">
-                    {["すべて", ...STICKER_CATEGORIES].map((category) => <button type="button" key={category} className={stickerCategory === category ? "active" : ""} onClick={() => setStickerCategory(category)}>{category}</button>)}
+              {files.length > 0 && <div className="pending-attachments">{files.map((file, index) => <div className="pending-attachment" key={`${file.name}-${index}`}><span className="pending-attachment-name">{file.name}</span><button type="button" onClick={() => setFiles((current) => current.filter((_, fileIndex) => fileIndex !== index))} aria-label={`${file.name}を削除`}>×</button></div>)}</div>}
+              <div className="composer-tools">
+                <button type="button" className="round-button emoji-button" aria-label="絵文字を選ぶ" onClick={() => setComposerPicker((current) => current === "emoji" ? null : "emoji")}>☺</button>
+                <button type="button" className="round-button sticker-button" aria-label="スタンプを選ぶ" onClick={() => {
+                  setStickerCategory("すべて");
+                  setComposerPicker((current) => current === "sticker" ? null : "sticker");
+                }}>▣</button>
+                <input ref={fileInputRef} className="visually-hidden" type="file" multiple onChange={(event) => setFiles((current) => [...current, ...Array.from(event.target.files ?? [])])} aria-label="写真・動画・ファイルを添付" />
+                <button type="button" className="round-button attachment-button" onClick={() => fileInputRef.current?.click()} aria-label="添付ファイルを選択">＋</button>
+                <button type="button" className={`round-button url-toggle-button ${linkify ? "enabled" : ""}`} onClick={() => {
+                  const next = !linkify;
+                  setLinkify(next);
+                  setPreferences((current) => ({ ...current, linkifyUrls: next }));
+                }} aria-pressed={linkify} title={`URLリンク ${linkify ? "ON" : "OFF"}`}>↗</button>
+                {composerPicker && (
+                  <div className="composer-picker">
+                    <div className="picker-heading"><div><strong>{composerPicker === "emoji" ? "絵文字" : "スタンプを選ぶ"}</strong>{composerPicker === "sticker" && <span>タップして送信</span>}</div><button type="button" onClick={() => setComposerPicker(null)} aria-label="閉じる">×</button></div>
+                    {composerPicker === "sticker" && <nav className="sticker-categories">{["すべて", ...STICKER_CATEGORIES].map((category) => <button key={category} type="button" className={stickerCategory === category ? "active" : ""} onClick={() => setStickerCategory(category)}>{category}</button>)}</nav>}
+                    <div className={`picker-grid ${composerPicker === "sticker" ? "sticker-grid" : ""}`}>
+                      {composerPicker === "emoji" && EMOJI_OPTIONS.map((emoji) => <button type="button" key={emoji} onClick={() => { setDraft((current) => `${current}${emoji}`); setComposerPicker(null); composerRef.current?.focus(); }}>{emoji}</button>)}
+                      {composerPicker === "sticker" && allStickers.filter((sticker) => stickerCategory === "すべて" || sticker.category === stickerCategory).map((sticker) => (
+                        <button key={sticker.id ?? `${sticker.category}-${sticker.label}`} type="button" className="sticker-card" onClick={() => sendSticker(sticker)} disabled={busy}>
+                          {sticker.image ? <img className="sticker-card-image" src={sticker.image} alt="" /> : <span className="sticker-emoji">{sticker.emoji}</span>}
+                          <span className="sticker-name">{sticker.label}</span>
+                        </button>
+                      ))}
+                    </div>
                   </div>
-                  <div className="remote-sticker-grid">
-                    {allStickers.filter((sticker) => stickerCategory === "すべて" || sticker.category === stickerCategory).map((sticker) => (
-                      <button type="button" key={sticker.id ?? `${sticker.category}-${sticker.label}`} onClick={() => sendSticker(sticker)} disabled={busy}>
-                        {sticker.image ? <img src={sticker.image} alt="" /> : <span>{sticker.emoji}</span>}
-                        <small>{sticker.label}</small>
-                      </button>
-                    ))}
-                  </div>
-                </div>
-              )}
+                )}
+              </div>
               <textarea ref={composerRef} value={draft} onChange={(event) => setDraft(event.target.value)} placeholder="メッセージを入力" />
-              <button type="submit" disabled={busy || (!draft.trim() && files.length === 0)}>{busy ? "送信中…" : "送信"}</button>
+              <button className="send-button" type="submit" disabled={busy || (!draft.trim() && files.length === 0)} aria-label="メッセージを送信">{busy ? "…" : "➤"}</button>
             </form>
           </>
         ) : (
-          <div className="remote-empty"><h1>友だちとチャットを始めましょう</h1><p>左側で友だちを検索して申請できます。</p></div>
+          <div className="welcome-panel"><div className="welcome-mark">M</div><h2>トークを始めましょう</h2><p>左の一覧から会話を選択してください</p></div>
         )}
       </section>
 
-      {dialog === "group" && (
-        <div className="remote-modal-backdrop">
-          <form className="remote-modal" onSubmit={(event) => {
-            event.preventDefault();
-            createConversation("group", groupMemberIds, groupName);
-          }}>
-            <h2>グループを作成</h2>
-            <input value={groupName} onChange={(event) => setGroupName(event.target.value)} placeholder="グループ名" required />
-            <div className="remote-member-list">
-              {acceptedFriends.map((friend) => (
-                <label key={friend.id}>
-                  <input type="checkbox" checked={groupMemberIds.includes(friend.id)} onChange={(event) => setGroupMemberIds((ids) => event.target.checked ? [...ids, friend.id] : ids.filter((id) => id !== friend.id))} />
-                  {friend.display_name}
-                </label>
-              ))}
+      {dialog === "friends" && (
+        <div className="settings-backdrop" onMouseDown={(event) => event.target === event.currentTarget && setDialog("")}>
+          <section className="settings-dialog friend-dialog" role="dialog" aria-modal="true" aria-labelledby="friends-title">
+            <header className="settings-header"><div><span>FRIENDS</span><h2 id="friends-title">友だち</h2></div><button className="round-button" onClick={() => setDialog("")} aria-label="閉じる">×</button></header>
+            <div className="friend-dialog-content">
+              <div className="friend-share-id"><div><strong>あなたの友だちID</strong><span>友だちにこのIDを共有してください</span></div><code>{profile.handle}</code></div>
+              <form className="friend-add-form" onSubmit={searchFriend}>
+                <h3>友だちIDで検索・申請</h3>
+                <div className="friend-add-fields"><label className="settings-field"><span>友だちID</span><input value={friendId} onChange={(event) => setFriendId(event.target.value)} placeholder="CHAT-XXXXXXXX" /></label></div>
+                <button className="add-sticker-button" type="submit" disabled={!friendId.trim() || busy}>検索</button>
+                {friendResult && <div className="friend-row"><div className="friend-row-info"><strong>{friendResult.display_name}</strong><small>{friendResult.handle}</small></div><button className="friend-chat-button" type="button" onClick={sendFriendRequest} disabled={busy}>申請する</button></div>}
+              </form>
+              {requests.some((request) => request.addressee_id === user.id) && <div className="friend-list"><h3>届いた友だち申請</h3>
+                {requests.filter((request) => request.addressee_id === user.id).map((request) => <div className="friend-row" key={request.id}><div className="friend-row-info"><strong>{request.requester?.display_name ?? "ユーザー"}</strong><small>{request.requester?.handle ?? ""}</small></div><button className="friend-chat-button" onClick={() => answerRequest(request.id, true)} disabled={busy}>承認</button><button className="friend-remove-button" onClick={() => answerRequest(request.id, false)} disabled={busy}>拒否</button></div>)}
+              </div>}
+              <div className="friend-list"><h3>登録済み · {acceptedFriends.length}</h3>
+                {acceptedFriends.map((friend) => <div className="friend-row" key={friend.id}><div className="avatar">{friend.avatar_url ? <img src={friend.avatar_url} alt="" /> : friend.display_name.slice(0, 1)}</div><div className="friend-row-info"><strong>{friend.display_name}</strong><small>{friend.handle}</small></div><button className="friend-chat-button" onClick={() => openDirectMessage(friend)} disabled={busy}>トーク</button></div>)}
+                {acceptedFriends.length === 0 && <p className="no-friends">友だちはまだいません</p>}
+              </div>
             </div>
-            <p>2人以上の友だちを選択してください。</p>
-            <div><button type="button" onClick={() => setDialog("")}>キャンセル</button><button type="submit" disabled={busy || groupMemberIds.length < 2}>作成</button></div>
-          </form>
+          </section>
+        </div>
+      )}
+      {dialog === "group" && (
+        <div className="settings-backdrop" onMouseDown={(event) => event.target === event.currentTarget && setDialog("")}>
+          <section className="settings-dialog" role="dialog" aria-modal="true">
+            <header className="settings-header"><div><span>NEW CHAT</span><h2>グループを作成</h2></div><button className="round-button" onClick={() => setDialog("")} aria-label="閉じる">×</button></header>
+            <form className="group-create-form" onSubmit={(event) => { event.preventDefault(); createConversation("group", groupMemberIds, groupName); }}>
+              <label className="settings-field"><span>グループ名</span><input value={groupName} onChange={(event) => setGroupName(event.target.value)} placeholder="グループ名" required /></label>
+              <fieldset className="group-member-fieldset"><legend>メンバーを選択（2人以上）</legend>
+                {acceptedFriends.map((friend) => <label className="group-member-option" key={friend.id}><input type="checkbox" checked={groupMemberIds.includes(friend.id)} onChange={(event) => setGroupMemberIds((ids) => event.target.checked ? [...ids, friend.id] : ids.filter((id) => id !== friend.id))} /><span className="avatar">{friend.avatar_url ? <img src={friend.avatar_url} alt="" /> : friend.display_name.slice(0, 1)}</span>{friend.display_name}</label>)}
+              </fieldset>
+              <footer className="group-create-footer"><span>あなたを含む{groupMemberIds.length + 1}人</span><button className="add-sticker-button" type="submit" disabled={busy || groupMemberIds.length < 2}>作成</button></footer>
+            </form>
+          </section>
         </div>
       )}
       {dialog === "profile" && (
-        <div className="remote-modal-backdrop">
+        <div className="settings-backdrop" onMouseDown={(event) => event.target === event.currentTarget && setDialog("")}>
           <form className="remote-modal" onSubmit={updateDisplayName}>
-            <h2>表示名を変更</h2>
-            <input maxLength={32} value={displayNameDraft} onChange={(event) => setDisplayNameDraft(event.target.value)} placeholder="表示名" required />
-            <p>友だちやグループに表示される名前です。</p>
-            <div><button type="button" onClick={() => setDialog("")}>キャンセル</button><button type="submit" disabled={busy}>保存</button></div>
+            <h2>表示名を変更</h2><input maxLength={32} value={displayNameDraft} onChange={(event) => setDisplayNameDraft(event.target.value)} placeholder="表示名" required />
+            <p>友だちやグループに表示される名前です。</p><div><button type="button" onClick={() => setDialog("")}>キャンセル</button><button type="submit" disabled={busy}>保存</button></div>
           </form>
         </div>
       )}
       {dialog === "settings" && (
-        <div className="remote-modal-backdrop">
-          <section className="remote-modal remote-settings-modal" role="dialog" aria-modal="true" aria-labelledby="remote-settings-title">
-            <h2 id="remote-settings-title">トーク設定</h2>
-            <div className="remote-settings-grid">
-              <label>アクセントカラー
-                <select value={preferences.theme} onChange={(event) => setPreferences((current) => ({ ...current, theme: event.target.value }))}>
-                  <option value="mint">ミント</option><option value="lavender">ラベンダー</option><option value="blue">ブルー</option>
-                </select>
-              </label>
-              <label>トーク背景
-                <select value={preferences.wallpaper} onChange={(event) => setPreferences((current) => ({ ...current, wallpaper: event.target.value }))}>
-                  <option value="mist">ミスト</option><option value="sky">スカイ</option><option value="peach">ピーチ</option>
-                </select>
-              </label>
-              <label>文字サイズ
-                <select value={preferences.fontSize} onChange={(event) => setPreferences((current) => ({ ...current, fontSize: event.target.value }))}>
-                  <option value="small">小</option><option value="normal">標準</option><option value="large">大</option>
-                </select>
-              </label>
-              <label>送信URLをリンク化
-                <select value={preferences.linkifyUrls ? "on" : "off"} onChange={(event) => {
-                  const enabled = event.target.value === "on";
-                  setPreferences((current) => ({ ...current, linkifyUrls: enabled }));
-                  setLinkify(enabled);
-                }}>
-                  <option value="on">オン</option><option value="off">オフ</option>
-                </select>
-              </label>
+        <div className="settings-backdrop" onMouseDown={(event) => event.target === event.currentTarget && setDialog("")}>
+          <section className="settings-dialog remote-demo-settings" role="dialog" aria-modal="true" aria-labelledby="remote-settings-title">
+            <header className="settings-header"><div><span>PERSONALIZE</span><h2 id="remote-settings-title">ユーザー設定</h2></div><button className="round-button" onClick={() => setDialog("")} aria-label="設定を閉じる">×</button></header>
+            <div className="settings-content">
+              <section className="settings-section"><h3>プロフィール</h3><div className="self-user-id"><span>友だちID</span><code>{profile.handle}</code></div>
+                <div className="profile-image-settings"><div className="avatar my-avatar profile-preview">{profile.avatar_url ? <img src={profile.avatar_url} alt="" /> : profile.display_name.slice(0, 1)}</div><div className="profile-image-controls"><span>プロフィール画像 · 1 MB以下</span><div><label className="remote-image-picker">画像を選択<input type="file" accept="image/*" onChange={updateProfileImage} /></label></div></div></div>
+                <label className="settings-field"><span>表示名</span><div className="remote-name-setting"><strong>{profile.display_name}</strong><button type="button" onClick={() => { setDisplayNameDraft(profile.display_name); setDialog("profile"); }}>変更</button></div></label>
+              </section>
+              <section className="settings-section"><h3>見た目</h3><div className="settings-fields">
+                <label className="settings-field"><span>アクセントカラー</span><select value={preferences.theme} onChange={(event) => setPreferences((current) => ({ ...current, theme: event.target.value }))}><option value="mint">ミント</option><option value="lavender">ラベンダー</option><option value="blue">ブルー</option></select></label>
+                <label className="settings-field"><span>トーク背景</span><select value={preferences.wallpaper} onChange={(event) => setPreferences((current) => ({ ...current, wallpaper: event.target.value }))}><option value="mist">ミスト</option><option value="sky">スカイ</option><option value="peach">ピーチ</option></select></label>
+                <label className="settings-field"><span>文字サイズ</span><select value={preferences.fontSize} onChange={(event) => setPreferences((current) => ({ ...current, fontSize: event.target.value }))}><option value="small">小</option><option value="normal">標準</option><option value="large">大</option></select></label>
+                <label className="settings-field"><span>URLリンク</span><select value={preferences.linkifyUrls ? "on" : "off"} onChange={(event) => { const enabled = event.target.value === "on"; setPreferences((current) => ({ ...current, linkifyUrls: enabled })); setLinkify(enabled); }}><option value="on">リンクとして開く</option><option value="off">テキストのまま</option></select></label>
+              </div></section>
+              <section className="settings-section"><div className="settings-section-heading"><div><h3>マイスタンプ</h3><span>スタンプ画像は512 KB以下です。この端末に保存されます。</span></div><b>{preferences.customStickers.length}</b></div>
+                <form className="remote-sticker-form" onSubmit={addCustomSticker}><label className="settings-field"><span>絵文字（任意）</span><input value={stickerDraft.emoji} maxLength={12} onChange={(event) => setStickerDraft((current) => ({ ...current, emoji: event.target.value }))} placeholder="🐼" /></label><label className="settings-field"><span>スタンプ名</span><input value={stickerDraft.label} maxLength={20} onChange={(event) => setStickerDraft((current) => ({ ...current, label: event.target.value }))} placeholder="スタンプ名" /></label><label className="settings-field"><span>カテゴリ</span><select value={stickerDraft.category} onChange={(event) => setStickerDraft((current) => ({ ...current, category: event.target.value }))}>{STICKER_CATEGORIES.map((category) => <option key={category} value={category}>{category}</option>)}</select></label><div className="sticker-image-upload">{stickerDraft.image ? <img src={stickerDraft.image} alt="スタンプ画像プレビュー" /> : <span className="sticker-image-placeholder">▧</span>}<div className="sticker-image-controls"><strong>画像スタンプ</strong><div><input ref={stickerImageInputRef} className="visually-hidden" type="file" accept="image/*" onChange={chooseStickerImage} /><button type="button" onClick={() => stickerImageInputRef.current?.click()}>画像を選択</button>{stickerDraft.image && <button type="button" onClick={() => setStickerDraft((current) => ({ ...current, image: "" }))}>画像を外す</button>}</div></div></div><button className="add-sticker-button" type="submit" disabled={!stickerDraft.label.trim() || (!stickerDraft.emoji.trim() && !stickerDraft.image)}>スタンプを追加</button></form>
+                <div className="custom-sticker-list">{preferences.customStickers.map((sticker) => <div className="custom-sticker-item" key={sticker.id}>{sticker.image ? <img className="custom-sticker-emoji-image" src={sticker.image} alt="" /> : <span className="custom-sticker-emoji">{sticker.emoji}</span>}<span className="custom-sticker-info"><strong>{sticker.label}</strong><small>{sticker.category}</small></span><button type="button" onClick={() => setPreferences((current) => ({ ...current, customStickers: current.customStickers.filter((item) => item.id !== sticker.id) }))}>削除</button></div>)}</div>
+              </section>
             </div>
-            <h3>マイスタンプ</h3>
-            <form className="remote-sticker-form" onSubmit={addCustomSticker}>
-              <input value={stickerDraft.emoji} maxLength={12} onChange={(event) => setStickerDraft((current) => ({ ...current, emoji: event.target.value }))} placeholder="絵文字（例: 🐼）" />
-              <input value={stickerDraft.label} maxLength={20} onChange={(event) => setStickerDraft((current) => ({ ...current, label: event.target.value }))} placeholder="スタンプ名" required />
-              <select value={stickerDraft.category} onChange={(event) => setStickerDraft((current) => ({ ...current, category: event.target.value }))}>
-                {STICKER_CATEGORIES.map((category) => <option key={category} value={category}>{category}</option>)}
-              </select>
-              <div className="remote-sticker-image-control">
-                {stickerDraft.image && <img src={stickerDraft.image} alt="スタンププレビュー" />}
-                <input ref={stickerImageInputRef} type="file" accept="image/*" onChange={chooseStickerImage} />
-                <small>画像は512 KB以下。追加したスタンプはこの端末に保存されます。</small>
-              </div>
-              <button type="submit" disabled={!stickerDraft.label.trim() || (!stickerDraft.emoji.trim() && !stickerDraft.image)}>スタンプを追加</button>
-            </form>
-            <div className="remote-custom-stickers">
-              {preferences.customStickers.map((sticker) => (
-                <div key={sticker.id}>
-                  {sticker.image ? <img src={sticker.image} alt="" /> : <span>{sticker.emoji}</span>}
-                  <strong>{sticker.label}</strong>
-                  <button type="button" onClick={() => setPreferences((current) => ({
-                    ...current,
-                    customStickers: current.customStickers.filter((item) => item.id !== sticker.id),
-                  }))}>削除</button>
-                </div>
-              ))}
-            </div>
-            <div><button type="button" onClick={() => setDialog("")}>閉じる</button></div>
+            <footer className="settings-footer"><span>見た目とマイスタンプはこの端末に保存されます</span><button onClick={() => setDialog("")}>閉じる</button></footer>
           </section>
         </div>
       )}
