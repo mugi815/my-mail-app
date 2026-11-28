@@ -397,6 +397,25 @@ button { cursor: pointer; }
 .remote-image, .remote-video { display: block; width: min(240px, 100%); max-height: 280px; margin-top: 5px; border-radius: 8px; object-fit: contain; }
 .remote-file { display: block; padding: 7px; border-radius: 6px; background: #ffffffaa; color: #4a637c; font-size: 10px; text-decoration: none; }
 .remote-error { margin: 8px 12px; padding: 8px 10px; border-radius: 8px; background: #fff1ef; color: #b94f4f; font-size: 10px; overflow-wrap: anywhere; }
+.remote-web-button { color: #648c7c; font-size: 16px; }
+.remote-viewer-backdrop { position: fixed; inset: 0; z-index: 60; display: grid; place-items: center; padding: 3vh 3vw; background: rgba(31, 39, 51, .55); backdrop-filter: blur(4px); }
+.remote-viewer { width: min(1200px, 100%); height: min(900px, 94vh); display: flex; flex-direction: column; overflow: hidden; border: 1px solid #e6eaed; border-radius: 14px; background: #fff; box-shadow: 0 24px 80px rgba(27, 38, 52, .3); }
+.remote-viewer-header { min-height: 44px; display: flex; align-items: center; justify-content: space-between; padding: 6px 12px; border-bottom: 1px solid #e9edef; }
+.remote-viewer-header h2 { margin: 0; color: #41474f; font-size: 12px; }
+.remote-viewer-header button { width: 30px; height: 30px; border: 0; border-radius: 50%; background: transparent; color: #737b84; font-size: 21px; }
+.remote-viewer-header button:hover { background: #f0f3f4; }
+.remote-viewer-controls { display: flex; gap: 7px; padding: 8px; border-bottom: 1px solid #e9edef; background: #f6f7f8; }
+.remote-viewer-controls input { flex: 1; min-width: 0; height: 36px; padding: 0 10px; border: 1px solid #dfe4e7; border-radius: 7px; outline: none; background: #fff; font-size: 12px; }
+.remote-viewer-controls input:focus { border-color: #76c9a5; box-shadow: 0 0 0 3px #4aba911a; }
+.remote-viewer-controls > button { min-width: 64px; height: 36px; border: 0; border-radius: 7px; background: #4aba91; color: #fff; font-size: 11px; }
+.remote-viewer-controls > button:hover { background: #39a980; }
+.remote-viewer-error { margin: 0; padding: 7px 10px; background: #fff1ef; color: #b94f4f; font-size: 10px; }
+.remote-viewer-frame-wrap { flex: 1; min-height: 0; }
+.remote-viewer-frame { width: 100%; height: 100%; display: block; border: 0; background: #fff; }
+.remote-viewer-placeholder { flex: 1; display: grid; place-items: center; padding: 20px; color: #8d949d; font-size: 12px; text-align: center; }
+.remote-viewer-footer { min-height: 34px; display: flex; align-items: center; justify-content: space-between; gap: 10px; padding: 5px 10px; border-top: 1px solid #e9edef; color: #89919a; font-size: 9px; }
+.remote-viewer-footer a { flex: 0 0 auto; color: #438d70; text-decoration: none; }
+.remote-viewer-footer a:hover { text-decoration: underline; }
 .remote-name-setting { display: flex; align-items: center; justify-content: space-between; gap: 8px; min-height: 36px; padding: 0 9px; border: 1px solid #e6eaed; border-radius: 9px; background: #fafbfc; }
 .remote-name-setting strong { color: #343840; font-size: 12px; }
 .remote-name-setting button, .remote-image-picker { min-height: 27px; padding: 0 9px; display: inline-flex; align-items: center; border: 1px solid #e3e8ea; border-radius: 7px; background: #fff; color: #5e6871; font-size: 9px; cursor: pointer; }

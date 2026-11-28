@@ -90,6 +90,9 @@ export default function RemoteApp({ client }) {
   const [groupAvatarPreview, setGroupAvatarPreview] = useState("");
   const [groupAvatarRemoved, setGroupAvatarRemoved] = useState(false);
   const [dialog, setDialog] = useState("");
+  const [viewerInput, setViewerInput] = useState("");
+  const [viewerUrl, setViewerUrl] = useState("");
+  const [viewerError, setViewerError] = useState("");
   const [preferences, setPreferences] = useState(loadRemotePreferences);
   const [replyingTo, setReplyingTo] = useState(null);
   const [openMenuId, setOpenMenuId] = useState(null);
@@ -404,6 +407,27 @@ export default function RemoteApp({ client }) {
       setInviteFeedback("招待リンクをコピーしました。友だちに送ってください。");
     } catch (cause) {
       setError(`招待リンクをコピーできませんでした: ${cause.message}`);
+    }
+  };
+
+  const loadViewerUrl = (value) => {
+    const trimmed = value.trim();
+    if (!trimmed) {
+      setViewerError("表示するURLを入力してください。");
+      return;
+    }
+    const normalized = /^[a-z][a-z\d+.-]*:/i.test(trimmed) ? trimmed : `https://${trimmed}`;
+    try {
+      const url = new URL(normalized);
+      if (url.protocol !== "http:" && url.protocol !== "https:") {
+        setViewerError("http:// または https:// のURLを入力してください。");
+        return;
+      }
+      setViewerInput(url.href);
+      setViewerUrl(url.href);
+      setViewerError("");
+    } catch {
+      setViewerError("有効なURLを入力してください。");
     }
   };
 
@@ -758,6 +782,7 @@ export default function RemoteApp({ client }) {
             <div><strong>メッセージ</strong><span>{profile.display_name}</span></div>
           </div>
           <div className="conversation-actions">
+            <button className="round-button remote-web-button" onClick={() => { setViewerError(""); setDialog("web-viewer"); }} aria-label="Webページを表示" title="Webページを表示">▣</button>
             <button className="round-button settings-button" onClick={() => setDialog("settings")} aria-label="設定を開く" title="設定">⚙</button>
             <button className="round-button friend-button" onClick={() => { setError(""); setFriendResult(null); setDialog("friends"); }} aria-label="友だち管理" title="友だち">♙</button>
             <button className="round-button new-chat" onClick={() => { setGroupName(""); setGroupMemberIds([]); setDialog("group"); }} aria-label="グループを作成" title="グループを作成">＋</button>
@@ -994,6 +1019,59 @@ export default function RemoteApp({ client }) {
                 {acceptedFriends.length === 0 && <p className="no-friends">友だちはまだいません</p>}
               </div>
             </div>
+          </section>
+        </div>
+      )}
+      {dialog === "web-viewer" && (
+        <div className="remote-viewer-backdrop">
+          <section className="remote-viewer" role="dialog" aria-modal="true" aria-labelledby="remote-viewer-title">
+            <header className="remote-viewer-header">
+              <h2 id="remote-viewer-title">Webページを表示</h2>
+              <button type="button" onClick={() => setDialog("")} aria-label="閉じる">×</button>
+            </header>
+            <form className="remote-viewer-controls" onSubmit={(event) => {
+              event.preventDefault();
+              loadViewerUrl(viewerInput);
+            }}>
+              <input
+                type="text"
+                inputMode="url"
+                value={viewerInput}
+                onChange={(event) => { setViewerInput(event.target.value); setViewerError(""); }}
+                onPaste={(event) => {
+                  const pasted = event.clipboardData.getData("text").trim();
+                  if (pasted) {
+                    event.preventDefault();
+                    loadViewerUrl(pasted);
+                  }
+                }}
+                placeholder="https://example.com を入力または貼り付け"
+                aria-label="表示するURL"
+              />
+              <button type="submit">表示</button>
+            </form>
+            {viewerError && <p className="remote-viewer-error" role="alert">{viewerError}</p>}
+            {viewerUrl ? (
+              <>
+                <div className="remote-viewer-frame-wrap">
+                  <iframe
+                    key={viewerUrl}
+                    className="remote-viewer-frame"
+                    src={viewerUrl}
+                    title="入力したWebページ"
+                    allow="fullscreen"
+                    sandbox="allow-forms allow-scripts allow-popups"
+                    referrerPolicy="no-referrer"
+                  />
+                </div>
+                <footer className="remote-viewer-footer">
+                  <span>表示できない場合は、サイト側がiframe表示を禁止していることがあります。</span>
+                  <a href={viewerUrl} target="_blank" rel="noopener noreferrer">別タブで開く</a>
+                </footer>
+              </>
+            ) : (
+              <div className="remote-viewer-placeholder">URLを入力すると、この画面内にページを表示します。</div>
+            )}
           </section>
         </div>
       )}
