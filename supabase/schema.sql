@@ -1,0 +1,263 @@
+create extension if not exists pgcrypto;
+
+create table if not exists public.profiles (
+  id uuid primary key references auth.users(id) on delete cascade,
+  handle text not null unique,
+  display_name text not null,
+  avatar_path text,
+  created_at timestamptz not null default now()
+);
+
+create table if not exists public.friend_requests (
+  id uuid primary key default gen_random_uuid(),
+  requester_id uuid not null references public.profiles(id) on delete cascade,
+  addressee_id uuid not null references public.profiles(id) on delete cascade,
+  status text not null default 'pending' check (status in ('pending', 'accepted', 'declined')),
+  created_at timestamptz not null default now(),
+  updated_at timestamptz not null default now(),
+  unique (requester_id, addressee_id),
+  check (requester_id <> addressee_id)
+);
+
+create table if not exists public.conversations (
+  id uuid primary key default gen_random_uuid(),
+  name text not null,
+  kind text not null check (kind in ('dm', 'group')),
+  created_by uuid not null references public.profiles(id) on delete cascade,
+  created_at timestamptz not null default now()
+);
+
+create table if not exists public.conversation_members (
+  conversation_id uuid not null references public.conversations(id) on delete cascade,
+  user_id uuid not null references public.profiles(id) on delete cascade,
+  role text not null default 'member' check (role in ('owner', 'member')),
+  joined_at timestamptz not null default now(),
+  primary key (conversation_id, user_id)
+);
+
+create table if not exists public.messages (
+  id uuid primary key default gen_random_uuid(),
+  conversation_id uuid not null references public.conversations(id) on delete cascade,
+  sender_id uuid not null references public.profiles(id) on delete cascade,
+  body text not null default '',
+  linkify_urls boolean not null default true,
+  attachments jsonb not null default '[]'::jsonb,
+  reply_to uuid references public.messages(id) on delete set null,
+  withdrawn boolean not null default false,
+  created_at timestamptz not null default now(),
+  check (jsonb_typeof(attachments) = 'array'),
+  check (withdrawn or length(body) > 0 or jsonb_array_length(attachments) > 0)
+);
+
+create index if not exists friend_requests_addressee_status_idx
+  on public.friend_requests(addressee_id, status);
+create index if not exists conversation_members_user_idx
+  on public.conversation_members(user_id, conversation_id);
+create index if not exists messages_conversation_created_idx
+  on public.messages(conversation_id, created_at);
+
+create or replace function public.is_conversation_member(p_conversation_id uuid, p_user_id uuid default auth.uid())
+returns boolean
+language sql
+stable
+security definer
+set search_path = public
+as $$
+  select exists (
+    select 1
+    from public.conversation_members cm
+    where cm.conversation_id = p_conversation_id
+      and cm.user_id = p_user_id
+  );
+$$;
+
+create or replace function public.create_conversation(p_name text, p_kind text, p_member_ids uuid[])
+returns uuid
+language plpgsql
+security definer
+set search_path = public
+as $$
+declare
+  v_conversation_id uuid;
+  v_user_id uuid := auth.uid();
+  v_member_id uuid;
+begin
+  if v_user_id is null or p_kind not in ('dm', 'group') or nullif(trim(p_name), '') is null then
+    raise exception 'Invalid conversation details';
+  end if;
+  if p_member_ids is null or cardinality(p_member_ids) = 0 then
+    raise exception 'Select at least one friend';
+  end if;
+  if cardinality(p_member_ids) <> (
+    select count(distinct member_id)::integer
+    from unnest(p_member_ids) as requested_members(member_id)
+  ) then
+    raise exception 'Conversation members must be unique';
+  end if;
+  if p_kind = 'dm' and cardinality(p_member_ids) <> 1 then
+    raise exception 'A direct chat must have one friend';
+  end if;
+  if p_kind = 'group' and cardinality(p_member_ids) < 2 then
+    raise exception 'A group needs at least two friends';
+  end if;
+
+  foreach v_member_id in array p_member_ids loop
+    if v_member_id = v_user_id or not exists (
+      select 1 from public.friend_requests fr
+      where fr.status = 'accepted'
+        and (
+          (fr.requester_id = v_user_id and fr.addressee_id = v_member_id)
+          or (fr.requester_id = v_member_id and fr.addressee_id = v_user_id)
+        )
+    ) then
+      raise exception 'All conversation members must be accepted friends';
+    end if;
+  end loop;
+
+  insert into public.conversations(name, kind, created_by)
+  values (trim(p_name), p_kind, v_user_id)
+  returning id into v_conversation_id;
+
+  insert into public.conversation_members(conversation_id, user_id, role)
+  values (v_conversation_id, v_user_id, 'owner');
+
+  insert into public.conversation_members(conversation_id, user_id, role)
+  select v_conversation_id, member_id, 'member'
+  from unnest(p_member_ids) as selected_members(member_id)
+  on conflict do nothing;
+
+  return v_conversation_id;
+end;
+$$;
+
+create or replace function public.respond_to_friend_request(p_request_id uuid, p_accept boolean)
+returns void
+language plpgsql
+security definer
+set search_path = public
+as $$
+begin
+  update public.friend_requests
+  set status = case when p_accept then 'accepted' else 'declined' end,
+      updated_at = now()
+  where id = p_request_id
+    and addressee_id = auth.uid()
+    and status = 'pending';
+
+  if not found then
+    raise exception 'Friend request not found or already handled';
+  end if;
+end;
+$$;
+
+alter table public.profiles enable row level security;
+alter table public.friend_requests enable row level security;
+alter table public.conversations enable row level security;
+alter table public.conversation_members enable row level security;
+alter table public.messages enable row level security;
+
+create policy "Profiles are visible to signed-in users"
+  on public.profiles for select to authenticated using (true);
+create policy "Users create their own profile"
+  on public.profiles for insert to authenticated with check (id = auth.uid());
+create policy "Users update their own profile"
+  on public.profiles for update to authenticated using (id = auth.uid()) with check (id = auth.uid());
+
+create policy "Request participants can read requests"
+  on public.friend_requests for select to authenticated
+  using (requester_id = auth.uid() or addressee_id = auth.uid());
+create policy "Users can send friend requests"
+  on public.friend_requests for insert to authenticated
+  with check (requester_id = auth.uid() and addressee_id <> auth.uid() and status = 'pending');
+create policy "Participants can remove requests"
+  on public.friend_requests for delete to authenticated
+  using (requester_id = auth.uid() or addressee_id = auth.uid());
+
+create policy "Members can read conversations"
+  on public.conversations for select to authenticated
+  using (public.is_conversation_member(id));
+create policy "Signed-in users can create conversations"
+  on public.conversations for insert to authenticated
+  with check (created_by = auth.uid());
+
+create policy "Members can read membership"
+  on public.conversation_members for select to authenticated
+  using (public.is_conversation_member(conversation_id));
+
+create policy "Members can read messages"
+  on public.messages for select to authenticated
+  using (public.is_conversation_member(conversation_id));
+create policy "Members can send messages as themselves"
+  on public.messages for insert to authenticated
+  with check (sender_id = auth.uid() and public.is_conversation_member(conversation_id));
+create policy "Senders can update their own messages"
+  on public.messages for update to authenticated
+  using (sender_id = auth.uid() and public.is_conversation_member(conversation_id))
+  with check (sender_id = auth.uid() and public.is_conversation_member(conversation_id));
+create policy "Senders can delete their own messages"
+  on public.messages for delete to authenticated
+  using (sender_id = auth.uid() and public.is_conversation_member(conversation_id));
+
+grant execute on function public.create_conversation(text, text, uuid[]) to authenticated;
+grant execute on function public.respond_to_friend_request(uuid, boolean) to authenticated;
+grant execute on function public.is_conversation_member(uuid, uuid) to authenticated;
+
+insert into storage.buckets(id, name, public, file_size_limit)
+values ('chat-files', 'chat-files', false, 26214400)
+on conflict (id) do update set public = false, file_size_limit = 26214400;
+
+create policy "Signed-in users can view profile images"
+  on storage.objects for select to authenticated
+  using (bucket_id = 'chat-files' and name like 'profiles/%');
+create policy "Users can upload their own profile image"
+  on storage.objects for insert to authenticated
+  with check (
+    bucket_id = 'chat-files'
+    and split_part(name, '/', 1) = 'profiles'
+    and split_part(name, '/', 2) = auth.uid()::text
+  );
+create policy "Users can update their own profile image"
+  on storage.objects for update to authenticated
+  using (
+    bucket_id = 'chat-files'
+    and split_part(name, '/', 1) = 'profiles'
+    and split_part(name, '/', 2) = auth.uid()::text
+  )
+  with check (
+    bucket_id = 'chat-files'
+    and split_part(name, '/', 1) = 'profiles'
+    and split_part(name, '/', 2) = auth.uid()::text
+  );
+create policy "Conversation members can read attachments"
+  on storage.objects for select to authenticated
+  using (
+    bucket_id = 'chat-files'
+    and split_part(name, '/', 1) ~ '^[0-9a-fA-F]{8}-([0-9a-fA-F]{4}-){3}[0-9a-fA-F]{12}$'
+    and public.is_conversation_member(split_part(name, '/', 1)::uuid)
+  );
+create policy "Members can upload conversation attachments"
+  on storage.objects for insert to authenticated
+  with check (
+    bucket_id = 'chat-files'
+    and split_part(name, '/', 1) ~ '^[0-9a-fA-F]{8}-([0-9a-fA-F]{4}-){3}[0-9a-fA-F]{12}$'
+    and public.is_conversation_member(split_part(name, '/', 1)::uuid)
+    and split_part(name, '/', 2) = auth.uid()::text
+  );
+create policy "Owners can remove their uploaded attachments"
+  on storage.objects for delete to authenticated
+  using (
+    bucket_id = 'chat-files'
+    and split_part(name, '/', 1) ~ '^[0-9a-fA-F]{8}-([0-9a-fA-F]{4}-){3}[0-9a-fA-F]{12}$'
+    and public.is_conversation_member(split_part(name, '/', 1)::uuid)
+    and split_part(name, '/', 2) = auth.uid()::text
+  );
+
+do $$
+begin
+  alter publication supabase_realtime add table public.friend_requests;
+  alter publication supabase_realtime add table public.conversation_members;
+  alter publication supabase_realtime add table public.messages;
+exception
+  when duplicate_object then null;
+end;
+$$;
