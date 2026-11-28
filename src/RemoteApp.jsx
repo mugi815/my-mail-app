@@ -81,6 +81,8 @@ export default function RemoteApp({ client }) {
   const [files, setFiles] = useState([]);
   const [friendId, setFriendId] = useState("");
   const [friendResult, setFriendResult] = useState(null);
+  const [inviteFeedback, setInviteFeedback] = useState("");
+  const [inviteQr, setInviteQr] = useState("");
   const [displayNameDraft, setDisplayNameDraft] = useState("");
   const [groupName, setGroupName] = useState("");
   const [groupMemberIds, setGroupMemberIds] = useState([]);
@@ -97,6 +99,7 @@ export default function RemoteApp({ client }) {
   const [busy, setBusy] = useState(false);
   const [linkify, setLinkify] = useState(preferences.linkifyUrls);
   const [error, setError] = useState("");
+  const [inviteHandled, setInviteHandled] = useState(false);
   const fileInputRef = useRef(null);
   const avatarInputRef = useRef(null);
   const stickerImageInputRef = useRef(null);
@@ -105,6 +108,14 @@ export default function RemoteApp({ client }) {
 
   const selectedChat = chats.find((chat) => chat.id === selectedId);
   const acceptedFriends = useMemo(() => friends, [friends]);
+  const friendInviteUrl = useMemo(() => {
+    if (!profile) return "";
+    const url = new URL(window.location.href);
+    url.search = "";
+    url.hash = "";
+    url.searchParams.set("friend", profile.handle);
+    return url.toString();
+  }, [profile]);
 
   useEffect(() => {
     try {
@@ -287,6 +298,58 @@ export default function RemoteApp({ client }) {
     };
   }, [client, reloadData, user]);
 
+  useEffect(() => {
+    if (!user || !profile || inviteHandled) return;
+    const url = new URL(window.location.href);
+    const invitedHandle = url.searchParams.get("friend")?.trim().toUpperCase();
+    if (!invitedHandle) {
+      setInviteHandled(true);
+      return;
+    }
+    setInviteHandled(true);
+    url.searchParams.delete("friend");
+    window.history.replaceState({}, "", url);
+    setFriendId(invitedHandle);
+    setDialog("friends");
+    setError("");
+    let active = true;
+    client.from("profiles")
+      .select("id, handle, display_name, avatar_path")
+      .eq("handle", invitedHandle)
+      .maybeSingle()
+      .then(async ({ data, error: lookupError }) => {
+        if (!active) return;
+        if (lookupError) throw lookupError;
+        if (!data) {
+          setError("招待リンクの友だちが見つかりませんでした。");
+          return;
+        }
+        if (data.id === user.id) {
+          setError("これはあなた自身の招待リンクです。友だちに共有してください。");
+          return;
+        }
+        if (friends.some((friend) => friend.id === data.id)) {
+          setError("すでに友だちに登録されています。");
+          return;
+        }
+        setFriendResult(await publicProfile(client, data));
+      })
+      .catch((cause) => { if (active) setError(`招待リンクを確認できませんでした: ${cause.message}`); });
+    return () => { active = false; };
+  }, [client, friends, inviteHandled, profile, user]);
+
+  useEffect(() => {
+    if (dialog !== "friends" || !friendInviteUrl) {
+      setInviteQr("");
+      return undefined;
+    }
+    let active = true;
+    import("qrcode").then(({ default: QRCode }) => QRCode.toDataURL(friendInviteUrl, { width: 176, margin: 1, errorCorrectionLevel: "M" }))
+      .then((dataUrl) => { if (active) setInviteQr(dataUrl); })
+      .catch((cause) => { if (active) setError(`招待QRコードを作成できませんでした: ${cause.message}`); });
+    return () => { active = false; };
+  }, [dialog, friendInviteUrl]);
+
   const searchFriend = async (event) => {
     event.preventDefault();
     setBusy(true);
@@ -300,6 +363,36 @@ export default function RemoteApp({ client }) {
     if (data.id === user.id) { setError("自分自身は友だちに追加できません。"); return; }
     if (friends.some((friend) => friend.id === data.id)) { setError("すでに友だちに登録されています。"); return; }
     setFriendResult(await publicProfile(client, data));
+  };
+
+  const shareInviteLink = async () => {
+    setError("");
+    setInviteFeedback("");
+    try {
+      if (navigator.share) {
+        await navigator.share({
+          title: `${profile.display_name}を友だちに追加`,
+          text: `チャットで${profile.display_name}に友だち申請を送れます。`,
+          url: friendInviteUrl,
+        });
+        setInviteFeedback("招待リンクを共有しました。相手の承認後にチャットできます。");
+        return;
+      }
+      await navigator.clipboard.writeText(friendInviteUrl);
+      setInviteFeedback("招待リンクをコピーしました。友だちに送ってください。");
+    } catch (cause) {
+      if (cause.name !== "AbortError") setError(`招待リンクを共有できませんでした: ${cause.message}`);
+    }
+  };
+
+  const copyInviteLink = async () => {
+    setError("");
+    try {
+      await navigator.clipboard.writeText(friendInviteUrl);
+      setInviteFeedback("招待リンクをコピーしました。友だちに送ってください。");
+    } catch (cause) {
+      setError(`招待リンクをコピーできませんでした: ${cause.message}`);
+    }
   };
 
   const sendFriendRequest = async () => {
@@ -735,6 +828,22 @@ export default function RemoteApp({ client }) {
             <header className="settings-header"><div><span>FRIENDS</span><h2 id="friends-title">友だち</h2></div><button className="round-button" onClick={() => setDialog("")} aria-label="閉じる">×</button></header>
             <div className="friend-dialog-content">
               <div className="friend-share-id"><div><strong>あなたの友だちID</strong><span>友だちにこのIDを共有してください</span></div><code>{profile.handle}</code></div>
+              <section className="remote-invite-methods">
+                <div>
+                  <h3>招待リンクを共有</h3>
+                  <p>リンクから友だち申請画面を直接開けます。承認後にチャットできます。</p>
+                  <input aria-label="友だち招待リンク" value={friendInviteUrl} readOnly onFocus={(event) => event.target.select()} />
+                  <div className="remote-invite-actions">
+                    <button type="button" onClick={copyInviteLink}>リンクをコピー</button>
+                    <button type="button" onClick={shareInviteLink}>共有</button>
+                  </div>
+                  {inviteFeedback && <small role="status">{inviteFeedback}</small>}
+                </div>
+                <div className="remote-invite-qr">
+                  {inviteQr ? <img src={inviteQr} alt="友だち追加用QRコード" /> : <span>QRを作成中…</span>}
+                  {inviteQr && <a href={inviteQr} download={`${profile.handle}-friend-invite.png`}>QR画像を保存</a>}
+                </div>
+              </section>
               <form className="friend-add-form" onSubmit={searchFriend}>
                 <h3>友だちIDで検索・申請</h3>
                 <div className="friend-add-fields"><label className="settings-field"><span>友だちID</span><input value={friendId} onChange={(event) => setFriendId(event.target.value)} placeholder="CHAT-XXXXXXXX" /></label></div>

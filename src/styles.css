@@ -401,6 +401,19 @@ button { cursor: pointer; }
 .remote-name-setting strong { color: #343840; font-size: 12px; }
 .remote-name-setting button, .remote-image-picker { min-height: 27px; padding: 0 9px; display: inline-flex; align-items: center; border: 1px solid #e3e8ea; border-radius: 7px; background: #fff; color: #5e6871; font-size: 9px; cursor: pointer; }
 .remote-image-picker input { display: none; }
+.remote-invite-methods { display: grid; grid-template-columns: minmax(0, 1fr) 120px; align-items: center; gap: 12px; margin: 14px 0; padding: 13px; border: 1px solid #e6eeea; border-radius: 12px; background: #f8fbf9; }
+.remote-invite-methods h3 { margin: 0 0 5px; color: #454b53; font-size: 12px; }
+.remote-invite-methods p { margin: 0 0 8px; color: #858d95; font-size: 9px; line-height: 1.5; }
+.remote-invite-methods input { width: 100%; height: 32px; padding: 0 8px; border: 1px solid #e2e8e5; border-radius: 7px; background: #fff; color: #64736a; font-size: 9px; }
+.remote-invite-actions { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 7px; }
+.remote-invite-actions button { min-height: 29px; padding: 0 9px; border: 0; border-radius: 7px; background: #e4f4eb; color: #438d70; font-size: 9px; }
+.remote-invite-actions button:hover { background: #d7eddf; }
+.remote-invite-methods > div:first-child > small { display: block; margin-top: 6px; color: #4a9675; font-size: 9px; }
+.remote-invite-qr { display: flex; flex-direction: column; align-items: center; gap: 5px; }
+.remote-invite-qr img { width: 112px; height: 112px; border: 5px solid white; border-radius: 7px; box-shadow: 0 1px 5px #30384720; image-rendering: pixelated; }
+.remote-invite-qr > span { width: 112px; height: 112px; display: grid; place-items: center; border-radius: 7px; background: #eef2f0; color: #89918c; font-size: 9px; }
+.remote-invite-qr a { color: #4b8f70; font-size: 8px; text-decoration: none; }
+.remote-invite-qr a:hover { text-decoration: underline; }
 .remote-composer { display: flex; flex-wrap: wrap; align-items: center; gap: 7px; padding: 12px; border-top: 1px solid #e9edef; background: #fff; }
 .remote-composer textarea { flex: 1; min-width: 80px; min-height: 40px; max-height: 100px; padding: 9px; resize: vertical; border: 1px solid #e4e9ec; border-radius: 8px; outline: 0; font: inherit; font-size: 11px; }
 .remote-composer input[type="file"] { max-width: 150px; color: #77808a; font-size: 9px; }
@@ -516,4 +529,10 @@ button { cursor: pointer; }
   .remote-app.has-selection .remote-chat { display: flex; }
   .remote-back { width: 28px; height: 32px; display: block; border: 0; background: transparent; color: #626c75; font-size: 28px; }
   .remote-messages { padding: 14px; }
+}
+
+@media (max-width: 520px) {
+  .remote-invite-methods { grid-template-columns: minmax(0, 1fr) 92px; gap: 8px; padding: 9px; }
+  .remote-invite-qr img, .remote-invite-qr > span { width: 86px; height: 86px; }
+  .remote-invite-methods input { font-size: 8px; }
 }
